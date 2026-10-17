@@ -2,16 +2,16 @@
 from os import getenv
 
 
-API_ID = int(getenv("API_ID", "20937734"))
-API_HASH = getenv("API_HASH", "1db7bdcf908100cc641c6a5276765c3d")
-BOT_TOKEN = getenv("BOT_TOKEN", "")
-OWNER_ID = int(getenv("OWNER_ID", "5121141243"))
-SUDO_USERS = list(map(int, getenv("SUDO_USERS", "5121141243").split()))
+API_ID = int(getenv("API_ID", "36349735"))
+API_HASH = getenv("API_HASH", "373122633b75d964ca4a168c7b79e683")
+BOT_TOKEN = getenv("BOT_TOKEN", "8129992678:AAFc_Mtqi-eDk16R42ggCcSq6C3z1TiqNkA")
+OWNER_ID = int(getenv("OWNER_ID", "7191422858"))
+SUDO_USERS = list(map(int, getenv("SUDO_USERS", "7191422858").split()))
 MONGO_URL = getenv("MONGO_DB", "mongodb+srv://wadiro6523:08AwfhhKRdQaS1i6@cluster0.krzxuop.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0")
 
-CHANNEL_ID = int(getenv("CHANNEL_ID", "-1002226641720"))
-PREMIUM_LOGS = int(getenv("PREMIUM_LOGS", "-1002226641720")) "22746239"))
-API_HASH = environ.get("API_HASH", "a98ec8cfd8572a3a7c936cf828fe6215")
+CHANNEL_ID = int(getenv("CHANNEL_ID", "-1004455165321"))
+PREMIUM_LOGS = int(getenv("PREMIUM_LOGS", "-1004455165321")) "22746239"))
+API_HASH = environ.get("API_HASH", "373122633b75d964ca4a168c7b79e683")
 
 """
 #
