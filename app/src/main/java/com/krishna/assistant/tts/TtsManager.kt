@@ -14,6 +14,10 @@ class TtsManager(context: Context) {
 
     var engineId: EngineId = EngineId.EDGE_MALE
 
+    // Edge do baar fail ho jaye to 10 min ke liye phone TTS — app kabhi latakta nahi
+    private var edgeFailures = 0
+    private var edgeCooldownUntil = 0L
+
     suspend fun speak(text: String, ratePercent: Int, cb: SpeakCallbacks) {
         when (engineId) {
             EngineId.EDGE_MALE -> edgeThenFallback(text, EdgeTtsEngine.VOICE_MALE, ratePercent, cb)
@@ -28,6 +32,11 @@ class TtsManager(context: Context) {
         ratePercent: Int,
         cb: SpeakCallbacks
     ) {
+        if (System.currentTimeMillis() < edgeCooldownUntil) {
+            android.speak(text, SpeakOptions(null, ratePercent), cb)
+            return
+        }
+
         var started = false
         var error: String? = null
 
@@ -45,8 +54,15 @@ class TtsManager(context: Context) {
         )
 
         if (!started) {
+            edgeFailures++
+            if (edgeFailures >= 2) {
+                edgeCooldownUntil = System.currentTimeMillis() + 10 * 60_000L
+                edgeFailures = 0
+            }
             cb.onInfo("Edge fail → phone TTS (${error ?: "no audio"})")
             android.speak(text, SpeakOptions(null, ratePercent), cb)
+        } else {
+            edgeFailures = 0
         }
     }
 

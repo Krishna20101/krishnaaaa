@@ -1,5 +1,6 @@
 package com.krishna.assistant.actions
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -14,6 +15,7 @@ import com.krishna.assistant.reminders.ReminderScheduler
 import com.krishna.assistant.permission.PermissionHelper
 import com.krishna.assistant.service.KrishnaAccessibilityService
 import com.krishna.assistant.service.KrishnaNotificationService
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -366,11 +368,7 @@ class ActionEngine(
 
         // ---------- Open app ----------
         if (t.hasAny("khol", "open", "chala", "chalu", "start", "launch")) {
-            val query = stripWords(
-                original, "kholo", "khol", "open", "karo", "kar", "chala", "chalao", "chalu",
-                "start", "launch", "app", "please", "boss", "krishna", "zara", "abhi", "do", "de",
-                "par", "pe", "me", "mein"
-            )
+            val query = cleanAppQuery(original)
             if (query.isBlank()) return Outcome("Kaunsa app kholu?")
 
             val found = AppRegistry.openByQuery(context, query)
@@ -386,6 +384,389 @@ class ActionEngine(
         }
 
         return null
+    }
+
+    // ================= AI PLAN EXECUTOR =================
+    // Keyword matcher ke bajaye, AI ka banaya plan yahan chalta hai.
+    suspend fun runPlan(plan: List<PlannedAction>): Outcome {
+        val speech = StringBuilder()
+        var anySuccess = false
+        var first = true
+
+        for (step in plan) {
+            val outcome = runStep(step)
+            if (!first) speech.append(' ')
+            speech.append(outcome.speech)
+            first = false
+            if (outcome.success) anySuccess = true
+
+            // do step ke beech app load hone ka time
+            if (step.action in setOf("open_app", "search_in_app", "click")) delay(1200)
+        }
+
+        return Outcome(speech.toString().trim().ifBlank { "Ho gaya Boss." }, anySuccess)
+    }
+
+    private suspend fun runStep(step: PlannedAction): Outcome {
+        return when (step.action) {
+            "open_app" -> openAppByName(step.arg("app"))
+
+            "search_in_app" -> searchInApp(step.arg("app"), step.arg("query"))
+
+            "torch" -> {
+                val state = step.arg("state").ifBlank { "toggle" }
+                val target = when (state) {
+                    "on" -> true
+                    "off" -> false
+                    else -> !DeviceControls.isTorchOn()
+                }
+                when (DeviceControls.setTorch(context, target)) {
+                    null -> Outcome("Torch is phone par available nahi hai.", false)
+                    else -> Outcome(if (target) "Torch on kar diya." else "Torch band kar diya.")
+                }
+            }
+
+            "volume" -> setVolume(step)
+
+            "brightness" -> setBrightness(step)
+
+            "call" -> callTarget(step.arg("target"))
+
+            "whatsapp" -> whatsappTo(step.arg("to"), step.arg("message"))
+
+            "alarm" -> setAlarm(step.arg("time"))
+
+            "reminder" -> {
+                val minutes = step.argInt("minutes") ?: 10
+                val rem = reminders.schedule(step.arg("text").ifBlank { "Krishna reminder" }, minutes * 60_000L)
+                val at = SimpleDateFormat("h:mm a", Locale.US).format(Date(rem.atMillis))
+                Outcome("Theek hai, $at par yaad dila dunga.")
+            }
+
+            "note_add" -> {
+                val text = step.arg("text")
+                if (text.isBlank()) Outcome("Kya note karna hai?", false)
+                else {
+                    notes.add(text)
+                    Outcome("Note kar liya: $text")
+                }
+            }
+
+            "notes_list" -> {
+                val list = notes.list()
+                if (list.isEmpty()) Outcome("Koi note nahi hai Boss.")
+                else Outcome("Aapke notes: " + list.take(5).joinToString(". ") { it.substringAfter("] ", it) })
+            }
+
+            "notes_clear" -> {
+                notes.clear()
+                Outcome("Saare notes mita diye.")
+            }
+
+            "reminders_list" -> Outcome(reminders.prettyList())
+
+            "screenshot" -> {
+                val service = KrishnaAccessibilityService.instance
+                    ?: return Outcome("Accessibility ON nahi hai — Setup me ON karo.", false)
+                val ok = service.takeScreenshot()
+                Outcome(if (ok) "Screenshot le liya." else "Screenshot nahi liya.", ok)
+            }
+
+            "read_screen" -> {
+                val lines = KrishnaAccessibilityService.instance?.currentScreenText(12).orEmpty()
+                if (lines.isEmpty()) Outcome("Screen par kuch padhne layak nahi mila.", false)
+                else Outcome("Screen par likha hai: " + lines.take(6).joinToString(". "))
+            }
+
+            "briefing" -> briefing()
+
+            "battery" -> Outcome("Battery ${DeviceControls.batteryPercent(context)}% hai Boss.")
+
+            "time" -> Outcome("Abhi " + SimpleDateFormat("h:mm a", Locale.US).format(Date()) + " baje hain.")
+
+            "date" -> Outcome("Aaj " + SimpleDateFormat("EEEE, d MMMM", Locale.US).format(Date()) + " hai.")
+
+            "click" -> {
+                requireAccessibility()?.let { return it }
+                val target = step.arg("text")
+                val ok = KrishnaAccessibilityService.instance?.clickByText(target) ?: false
+                Outcome(if (ok) "$target dab gaya." else "'$target' nahi mila.", ok)
+            }
+
+            "type_text" -> {
+                requireAccessibility()?.let { return it }
+                val text = step.arg("text")
+                val service = KrishnaAccessibilityService.instance
+                val ok = (service?.typeIntoFocusedField(text) ?: false) ||
+                    (service?.clickAndType(text) ?: false)
+                Outcome(if (ok) "Lik diya." else "Koi text field nahi mila.", ok)
+            }
+
+            "home" -> {
+                requireAccessibility()?.let { return it }
+                val ok = KrishnaAccessibilityService.instance?.goHome() == true
+                Outcome(if (ok) "Home par aa gaya." else "Home nahi ja paya.", ok)
+            }
+
+            "back" -> {
+                requireAccessibility()?.let { return it }
+                val ok = KrishnaAccessibilityService.instance?.goBack() == true
+                Outcome(if (ok) "Peeche aa gaya." else "Back nahi gaya.", ok)
+            }
+
+            "recents" -> {
+                requireAccessibility()?.let { return it }
+                val ok = KrishnaAccessibilityService.instance?.openRecents() == true
+                Outcome(if (ok) "Recent apps khol diye." else "Recent apps nahi khule.", ok)
+            }
+
+            "lock" -> {
+                val ok = KrishnaAccessibilityService.instance?.lockScreen() == true
+                Outcome(if (ok) "Lock kar diya." else "Lock support nahi hai.", ok)
+            }
+
+            "open_settings" -> openSettingsPanel(step.arg("panel"))
+
+            else -> Outcome("Ye kaam abhi nahi kar sakta.", false)
+        }
+    }
+
+    /** "youtube aur usme hello search kro" → "youtube" */
+    private fun cleanAppQuery(raw: String): String {
+        var text = raw.lowercase(Locale.ROOT)
+        listOf(" aur ", " usme ", " uske andar ", " phir ", " then ", " and ", " ke andar ", " mein ",
+            " me ", " par ", " pe ", " se ").forEach { sep ->
+            val idx = text.indexOf(sep)
+            if (idx > 0) text = text.substring(0, idx)
+        }
+        return stripWords(
+            text, "kholo", "khol", "open", "karo", "kar", "chala", "chalao", "chalu", "start",
+            "launch", "app", "please", "plz", "boss", "krishna", "zara", "abhi", "do", "de",
+            "mujhe", "mera", "the", "ko"
+        )
+    }
+
+    private fun openAppByName(rawName: String): Outcome {
+        val query = cleanAppQuery(rawName)
+        if (query.isBlank()) return Outcome("Kaunsa app kholu?", false)
+
+        val found = AppRegistry.openByQuery(context, query)
+            ?: return Outcome("'$query' naam ka app nahi mila Boss.", false)
+
+        val opened = AppRegistry.launch(context, found.second)
+        memory.log("open ${found.first}")
+        return Outcome(if (opened) "${found.first} khol diya." else "${found.first} khul nahi paya.", opened)
+    }
+
+    private suspend fun searchInApp(rawApp: String, query: String): Outcome {
+        if (query.isBlank()) return Outcome("Kya search karna hai?", false)
+
+        val app = cleanAppQuery(rawApp)
+        val encoded = Uri.encode(query)
+        val pkg = AppRegistry.openByQuery(context, app)?.second
+
+        // Deep links — seedha search results khulte hain
+        val deep = when {
+            app.contains("youtube") ->
+                "https://www.youtube.com/results?search_query=$encoded"
+            app.contains("play") ->
+                "market://search?q=$encoded"
+            app.contains("map") ->
+                "geo:0,0?q=$encoded"
+            app.contains("chrome") || app.contains("browser") ->
+                "https://www.google.com/search?q=$encoded"
+            else -> null
+        }
+
+        if (deep != null) {
+            val ok = try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(deep))
+                if (pkg != null) intent.setPackage(pkg)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                true
+            } catch (t: Throwable) {
+                // app nahi mila → browser me try
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }.isSuccess
+            }
+            memory.log("search $app: $query")
+            return Outcome(
+                if (ok) "$app me "$query" search kar diya."
+                else "$app me search nahi kar paya.",
+                ok
+            )
+        }
+
+        // Generic app: kholo → search icon dabao → type karo
+        openAppByName(app)
+        val service = KrishnaAccessibilityService.instance
+            ?: return Outcome("$app khol diya, par search ke liye accessibility ON karo.", false)
+
+        val clicked = service.clickByViewId("search") ||
+            service.clickByAnyText("search") ||
+            service.clickByAnyText("Search")
+        if (!clicked) return Outcome("$app khol diya, search bar nahi mila.", false)
+
+        delay(700)
+        val typed = service.typeIntoFocusedField(query) || service.clickAndType(query)
+        return Outcome(if (typed) "$app me "$query" likh diya." else "Search me type nahi kar paya.", typed)
+    }
+
+    private fun setVolume(step: PlannedAction): Outcome {
+        if (step.argBool("mute")) {
+            DeviceControls.mute(context)
+            return Outcome("Mute kar diya.")
+        }
+        val level = step.argInt("level")
+        if (level != null) {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                ?: return Outcome("Volume control nahi mila.", false)
+            val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+            val target = (max * level / 100f).toInt().coerceIn(0, max)
+            am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0)
+            return Outcome("Volume $level% kar diya.")
+        }
+        val up = step.arg("direction") != "down"
+        DeviceControls.volume(context, up)
+        return Outcome(if (up) "Volume badha diya." else "Volume kam kar diya.")
+    }
+
+    private fun setBrightness(step: PlannedAction): Outcome {
+        val level = step.argInt("level")
+        if (level != null) {
+            val ok = DeviceControls.setBrightness(context, level)
+            return Outcome(
+                if (ok) "Brightness $level% kar di."
+                else "Brightness ke liye Settings permission chahiye.",
+                ok
+            )
+        }
+        val up = step.arg("direction") != "down"
+        val current = Settings.System.getInt(
+            context.contentResolver,
+            Settings.System.SCREEN_BRIGHTNESS,
+            128
+        )
+        val next = (current + if (up) 40 else -40).coerceIn(0, 255)
+        val ok = DeviceControls.setBrightness(context, next * 100 / 255)
+        return Outcome(if (ok) "Brightness ${if (up) "badha" else "kam"} di." else "Brightness nahi badla.", ok)
+    }
+
+    private fun callTarget(raw: String): Outcome {
+        val target = stripWords(raw, "ko", "call", "karo", "kar", "do", "please", "boss", "par")
+        if (target.isBlank()) return Outcome("Kisko call karu?", false)
+
+        val digits = target.filter { it.isDigit() }
+        val number = if (digits.length >= 10) digits else Contacts.findNumber(context, target)
+
+        if (number.isNullOrBlank()) {
+            return if (!Contacts.hasPermission(context))
+                Outcome("Contacts permission nahi hai — Setup me ON karo.", false)
+            else Outcome("'$target' contacts me nahi mila.", false)
+        }
+
+        return try {
+            context.startActivity(
+                Intent(Intent.ACTION_CALL, Uri.parse("tel:$number"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            memory.log("call $target")
+            Outcome("$target ko call kar raha hoon.")
+        } catch (t: Throwable) {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            Outcome("Dialer me $number laga diya — call dabao.")
+        }
+    }
+
+    private fun whatsappTo(contact: String, message: String): Outcome {
+        val target = stripWords(contact, "ko", "par", "pe", "whatsapp", "message", "bhejo", "karo", "please")
+        if (target.isBlank() || message.isBlank()) {
+            return Outcome("Bolo: WhatsApp par Rahul ko message bhejo ki kal milte hain.", false)
+        }
+
+        val number = Contacts.findNumber(context, target)
+        if (number.isNullOrBlank()) {
+            return if (!Contacts.hasPermission(context))
+                Outcome("Contacts permission nahi hai — Setup me ON karo.", false)
+            else Outcome("'$target' contacts me nahi mila.", false)
+        }
+
+        val digits = number.filter { it.isDigit() }
+        val intl = if (digits.length == 10) "91$digits" else digits
+
+        return try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$intl?text=${Uri.encode(message)}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            memory.log("whatsapp -> $target")
+
+            if (flags.autoSendWhatsApp) {
+                Handler(Looper.getMainLooper()).postDelayed({ autoClickSend() }, 3500)
+                Outcome("$target ko message bhej raha hoon.")
+            } else {
+                Outcome("$target ka WhatsApp khol diya — send dabao.")
+            }
+        } catch (t: Throwable) {
+            Outcome("WhatsApp khol nahi paya.", false)
+        }
+    }
+
+    private fun setAlarm(rawTime: String): Outcome {
+        val match = Regex("""(\d{1,2})[:.]?(\d{2})?""").find(rawTime) ?: return Outcome("Kitne baje ka alarm?", false)
+        val hour = match.groupValues.getOrNull(1)?.toIntOrNull() ?: return Outcome("Time samajh nahi aaya.", false)
+        val minute = match.groupValues.getOrNull(2)?.toIntOrNull() ?: 0
+
+        return try {
+            context.startActivity(
+                Intent(AlarmClock.ACTION_SET_ALARM)
+                    .putExtra(AlarmClock.EXTRA_HOUR, hour)
+                    .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            Outcome("$hour:${"%02d".format(minute)} ka alarm lag gaya.")
+        } catch (t: Throwable) {
+            Outcome("Alarm nahi lag paya.", false)
+        }
+    }
+
+    private fun openSettingsPanel(panel: String): Outcome {
+        val action = when (panel.lowercase(Locale.ROOT)) {
+            "wifi" -> Settings.ACTION_WIFI_SETTINGS
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "sound", "volume" -> Settings.ACTION_SOUND_SETTINGS
+            "display", "brightness" -> Settings.ACTION_DISPLAY_SETTINGS
+            "apps" -> Settings.ACTION_APPLICATION_SETTINGS
+            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        return try {
+            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Outcome("Settings khol diye.")
+        } catch (t: Throwable) {
+            Outcome("Settings nahi khule.", false)
+        }
+    }
+
+    private fun briefing(): Outcome {
+        val time = SimpleDateFormat("h:mm a", Locale.US).format(Date())
+        val battery = DeviceControls.batteryPercent(context)
+        val notesCount = notes.count()
+        val notesPart = if (notesCount == 0) "koi note nahi" else "$notesCount note"
+        return Outcome("Boss, abhi $time hai. Battery $battery% hai. Notes me $notesPart hain. " + reminders.prettyList())
     }
 
     // ---------- Helpers ----------

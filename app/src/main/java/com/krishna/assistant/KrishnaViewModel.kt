@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.krishna.assistant.actions.ActionEngine
 import com.krishna.assistant.ai.AiRouter
+import com.krishna.assistant.ai.CommandPlanner
 import com.krishna.assistant.ai.ChatMessage
 import com.krishna.assistant.ai.KrishnaPersona
 import com.krishna.assistant.data.AppFlags
@@ -38,6 +39,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private val tts = TtsManager(app)
     private var adaptionModelValue: String = com.krishna.assistant.ai.AdaptionProvider.DEFAULT_MODEL
     private val router = AiRouter(vault) { adaptionModelValue }
+    private val planner = CommandPlanner(router)
     private val stt = SpeechRecognizerManager(app)
     private val memory = MemoryStore(app)
     private val notes = NotesStore(app)
@@ -311,7 +313,45 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        // 1) Local action engine — fast, offline, 0 token
+        // 1) AI PLANNER — pehle command samjho, phir actions banao
+        if (router.hasAnyKey) {
+            viewModelScope.launch {
+                _thinking.value = true
+                _status.value = "Samajh raha hoon…"
+
+                val plan = try {
+                    planner.plan(userText)
+                } catch (t: Throwable) {
+                    null
+                }
+                _thinking.value = false
+
+                if (plan != null && plan.isNotEmpty() && plan.none { it.action == "chat" }) {
+                    _status.value = "Kaam kar raha hoon…"
+                    val result = try {
+                        actions.runPlan(plan)
+                    } catch (t: Throwable) {
+                        null
+                    }
+                    if (result != null && result.speech.isNotBlank()) {
+                        _messages.value = _messages.value + ChatMessage("assistant", result.speech)
+                        _status.value = if (result.success) "Ho gaya ✅" else "Nahi ho paya"
+                        refreshAudit()
+                        speak(result.speech)
+                        return@launch
+                    }
+                }
+
+                keywordOrChat(userText)
+            }
+            return
+        }
+
+        keywordOrChat(userText)
+    }
+
+    /** Planner fail ho ya AI key na ho to: local rules → AI chat */
+    private fun keywordOrChat(userText: String) {
         val outcome = try {
             actions.tryHandle(userText)
         } catch (t: Throwable) {
@@ -326,9 +366,8 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        // 2) AI se baat
         if (!router.hasAnyKey) {
-            val msg = "Boss, ye command samajh nahi aaya aur AI key bhi nahi hai. Settings → AI Keys me Gemini ki key daalo."
+            val msg = "Boss, ye command samajh nahi aaya aur AI key bhi nahi hai. Settings → AI Keys me Adaption ki key daalo."
             _messages.value = _messages.value + ChatMessage("assistant", msg)
             _status.value = "AI key missing"
             speak(msg)

@@ -33,11 +33,13 @@ import kotlin.coroutines.resume
 class EdgeTtsEngine(private val context: Context) : TtsEngine {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .callTimeout(40, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
         .build()
 
+    @Volatile
+    private var lastError: String? = null
     private var player: MediaPlayer? = null
     private var socket: WebSocket? = null
 
@@ -50,13 +52,13 @@ class EdgeTtsEngine(private val context: Context) : TtsEngine {
             val voice = opts.voice ?: VOICE_MALE
 
             val audio: ByteArray? = try {
-                withTimeoutOrNull(30_000L) { fetchAudio(text, voice, opts.ratePercent) }
+                withTimeoutOrNull(16_000L) { fetchAudio(text, voice, opts.ratePercent) }
             } catch (t: Throwable) {
                 null
             }
 
             if (audio == null || audio.size < 1000) {
-                cb.onError("Edge TTS se audio nahi mila")
+                cb.onError(lastError ?: "Edge TTS se audio nahi mila")
                 return@withContext
             }
 
@@ -123,6 +125,7 @@ class EdgeTtsEngine(private val context: Context) : TtsEngine {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                lastError = response?.code?.let { "Edge HTTP $it" } ?: (t.message ?: "Edge connect fail")
                 finish(null)
             }
 
@@ -148,12 +151,13 @@ class EdgeTtsEngine(private val context: Context) : TtsEngine {
 
     /** Microsoft ne 2024 me ye token mandatory kiya — 5 min window ka SHA256. */
     private fun secMsGec(): String {
-        val unixSec = System.currentTimeMillis() / 1000
-        val windowsTicks = unixSec + WINDOWS_EPOCH_OFFSET_SEC
-        val rounded = windowsTicks - (windowsTicks % 300)
-        val toHash = "$rounded$TRUSTED_CLIENT_TOKEN"
+        // Windows FILETIME ticks (100ns units) from 1601 — phir 5 min window par round down.
+        // Pehle hum seconds hash kar rahe the, isliye Microsoft 403 de raha tha.
+        var ticks = (System.currentTimeMillis() / 1000 + WINDOWS_EPOCH_OFFSET_SEC) * 10_000_000L
+        ticks -= ticks % 3_000_000_000L
+
         val digest = MessageDigest.getInstance("SHA-256")
-            .digest(toHash.toByteArray(Charsets.US_ASCII))
+            .digest("$ticks$TRUSTED_CLIENT_TOKEN".toByteArray(Charsets.US_ASCII))
         return digest.joinToString("") { "%02X".format(it) }
     }
 

@@ -79,6 +79,52 @@ class KrishnaAccessibilityService : AccessibilityService() {
         return clickableTarget(node)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
     }
 
+    /** text YA contentDescription me kahin bhi match ho to click (search icons ke liye). */
+    fun clickByAnyText(part: String): Boolean {
+        val root = rootOrNull() ?: return false
+        val needle = part.lowercase()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var scanned = 0
+
+        while (queue.isNotEmpty() && scanned < 400) {
+            val node = queue.removeFirst()
+            scanned++
+
+            val label = (node.text?.toString().orEmpty() + " " +
+                node.contentDescription?.toString().orEmpty()).lowercase()
+
+            if (label.contains(needle)) {
+                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                clickableTarget(node)?.let { if (it.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true }
+            }
+
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+        }
+        return false
+    }
+
+    /** EditText dhoondh ke click karo, phir text set karo (search boxes ke liye). */
+    fun clickAndType(text: String): Boolean {
+        val root = rootOrNull() ?: return false
+        val editable = findEditable(root) ?: return false
+        editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    private fun findEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isEditable && node.isVisibleToUser) return node
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            findEditable(child)?.let { return it }
+        }
+        return null
+    }
+
     fun typeIntoFocusedField(text: String): Boolean {
         val root = rootOrNull() ?: return false
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
