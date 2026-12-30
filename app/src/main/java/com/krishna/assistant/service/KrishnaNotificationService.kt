@@ -31,7 +31,6 @@ class KrishnaNotificationService : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         if (title.isBlank() && text.isBlank()) return
-        if (extras.getBoolean(Notification.EXTRA_IS_GROUP_SUMMARY, false)) return
 
         val appName = friendlyName(pkg)
         synchronized(recent) {
