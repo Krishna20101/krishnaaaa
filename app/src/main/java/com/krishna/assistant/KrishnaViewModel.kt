@@ -22,7 +22,6 @@ import com.krishna.assistant.util.Translit
 import com.krishna.assistant.update.UpdateChecker
 import com.krishna.assistant.security.KeyVault
 import com.krishna.assistant.tts.SpeakCallbacks
-import com.krishna.assistant.tts.PiperTtsEngine
 import com.krishna.assistant.tts.TtsManager
 import com.krishna.assistant.voice.SpeechRecognizerManager
 import kotlinx.coroutines.Job
@@ -94,9 +93,6 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private val _bubbleOn = MutableStateFlow(false)
     val bubbleOn = _bubbleOn.asStateFlow()
 
-    private val _piperStatus = MutableStateFlow("")
-    val piperStatus = _piperStatus.asStateFlow()
-
     private val _adaptionModel = MutableStateFlow(com.krishna.assistant.ai.AdaptionProvider.DEFAULT_MODEL)
     val adaptionModel = _adaptionModel.asStateFlow()
 
@@ -104,16 +100,15 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private var rateValue = 0
     private var restartJob: Job? = null
 
+    // mic loop guards
+    private var lastSpokenText = ""
+    private var emptyCycles = 0
+
     init {
         viewModelScope.launch {
             prefs.engine.collect {
                 _engine.value = it
                 tts.engineId = it
-                when (it) {
-                    EngineId.PIPER_MALE -> preparePiper(PiperTtsEngine.Voice.MALE)
-                    EngineId.PIPER_FEMALE -> preparePiper(PiperTtsEngine.Voice.FEMALE)
-                    else -> Unit
-                }
             }
         }
         viewModelScope.launch {
@@ -162,48 +157,6 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setRate(percent: Int) {
         viewModelScope.launch { prefs.setRate(percent) }
-    }
-
-    /** Piper voice model — ek baar download, phir hamesha offline. */
-    private fun preparePiper(voice: PiperTtsEngine.Voice) {
-        if (tts.piperReady(voice)) {
-            _status.value = "Offline voice ready (${tts.piperSizeMb(voice)} MB on device)"
-            _piperStatus.value = "Ready · ${tts.piperSizeMb(voice)} MB on device"
-            return
-        }
-        viewModelScope.launch {
-            _status.value = "Preparing offline voice…"
-            _piperStatus.value = "Starting download…"
-            val ok = try {
-                tts.preparePiper(voice) { _, msg ->
-                    _status.value = msg
-                    _piperStatus.value = msg
-                }
-            } catch (t: Throwable) {
-                _piperStatus.value = "Error: ${t.message ?: "unknown"}"
-                false
-            }
-
-            if (ok) {
-                _status.value = "Offline voice ready (${tts.piperSizeMb(voice)} MB)"
-                _piperStatus.value = "Ready · ${tts.piperSizeMb(voice)} MB on device"
-                memory.log("piper ready ${voice.name}")
-            } else {
-                val reason = tts.piperLastError().ifBlank { "unknown error" }
-                _status.value = "Offline voice failed — phone voice used"
-                _piperStatus.value = "Failed: $reason"
-                memory.log("piper fail: $reason")
-                refreshAudit()
-            }
-        }
-    }
-
-    fun retryPiperDownload() {
-        when (_engine.value) {
-            EngineId.PIPER_MALE -> preparePiper(PiperTtsEngine.Voice.MALE)
-            EngineId.PIPER_FEMALE -> preparePiper(PiperTtsEngine.Voice.FEMALE)
-            else -> _status.value = "Select a Piper voice in Settings first"
-        }
     }
 
     /** Bubble ka rang: listening / thinking / speaking / idle */
@@ -281,8 +234,15 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
             when (code) {
                 SpeechRecognizer.ERROR_NO_MATCH,
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                    _status.value = "I did not catch that"
-                    restartIfAlwaysListening()
+                    emptyCycles++
+                    if (emptyCycles >= 4) {
+                        emptyCycles = 0
+                        _status.value = "Mic paused — tap mic to resume"
+                        _alwaysListening.value = false
+                    } else {
+                        _status.value = "I did not catch that"
+                        restartIfAlwaysListening(900)
+                    }
                 }
 
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
@@ -344,6 +304,8 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startAlwaysListeningLoop() {
         if (!_alwaysListening.value || _speaking.value || _thinking.value) return
+        if (stt.isListening()) return          // pehle se sun raha hai — dobara start nahi
+
         awaitCommand = false
         _listening.value = true
         _status.value = "Listening… say \"Krishna\""
@@ -361,11 +323,14 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun handleRecognized(raw: String) {
         val text = raw.trim()
-        if (text.isEmpty()) {
-            restartIfAlwaysListening()
+
+        // Khaali / shor / apni hi awaaz (TTS echo) ignore karo
+        if (text.isEmpty() || isNoise(text) || looksLikeEcho(text)) {
+            restartIfAlwaysListening(700)
             return
         }
 
+        emptyCycles = 0
         val hasWake = WAKE_WORDS.any { text.contains(it, ignoreCase = true) }
 
         if (!awaitCommand && !hasWake) {
@@ -383,6 +348,29 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
         awaitCommand = false
         submit(command)
+    }
+
+    private val noiseWords = listOf(
+        "trun", "ट्रून", "ring", "ringtone", "dhun", "bell", "beep", "hmm", "umm", "aah"
+    )
+
+    private fun isNoise(text: String): Boolean {
+        val t = text.lowercase().trim()
+        if (t.length < 3) return true
+        if (noiseWords.any { t == it || t.startsWith(it) }) return true
+        // sirf repeat ho raha ho: "trun trun trun"
+        val words = t.split(" ").filter { it.isNotBlank() }
+        if (words.size >= 2 && words.distinct().size == 1) return true
+        return false
+    }
+
+    /** TTS ki apni awaaz mic me aa jaye to ignore. */
+    private fun looksLikeEcho(text: String): Boolean {
+        if (lastSpokenText.length < 12) return false
+        val spoken = lastSpokenText.lowercase()
+        val said = text.lowercase()
+        val overlap = spoken.split(" ").count { w -> w.length > 3 && said.contains(w) }
+        return overlap >= 3 && said.length < spoken.length
     }
 
     private fun stripWake(text: String): String {
@@ -505,6 +493,9 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun speakInternal(text: String) {
         if (text.isBlank()) return
+        lastSpokenText = text
+        stt.cancel()            // bolte waqt mic band — apni awaaz nahi sunega
+        _listening.value = false
         _speaking.value = true
         _status.value = "Speaking…"
 

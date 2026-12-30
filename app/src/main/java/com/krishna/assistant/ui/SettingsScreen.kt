@@ -73,7 +73,6 @@ fun SettingsScreen(
     alwaysListening: Boolean,
     autoSend: Boolean,
     bubbleOn: Boolean,
-    piperStatus: String,
     onEngineChange: (EngineId) -> Unit,
     onRateChange: (Int) -> Unit,
     onSaveKey: (String, String) -> Unit,
@@ -81,7 +80,6 @@ fun SettingsScreen(
     onToggleAlwaysListening: () -> Unit,
     onToggleAutoSend: () -> Unit,
     onToggleBubble: () -> Unit,
-    onRetryPiper: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onTestVoice: (String) -> Unit,
@@ -259,38 +257,6 @@ fun SettingsScreen(
                 color = TextSecondary,
                 fontSize = 10.sp
             )
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // ---------- OFFLINE VOICE ----------
-        GlassCard {
-            SectionLabel("OFFLINE VOICE (PIPER)")
-            Text(
-                text = "25 MB model downloads once, then works without internet forever.",
-                color = TextSecondary,
-                fontSize = 11.sp
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = piperStatus.ifBlank { "Not downloaded yet" },
-                color = if (piperStatus.startsWith("Failed")) Color(0xFFFF6B6B) else Cyan,
-                fontSize = 12.sp
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = onRetryPiper,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Cyan.copy(alpha = 0.16f),
-                        contentColor = Cyan
-                    )
-                ) {
-                    Text("Download / Retry", fontSize = 12.sp)
-                }
-            }
         }
 
         Spacer(Modifier.height(14.dp))

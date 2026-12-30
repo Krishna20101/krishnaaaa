@@ -62,11 +62,12 @@ class SpeechRecognizerManager(private val context: Context) {
 
             override fun onResults(results: Bundle?) {
                 listening = false
-                val text = results
+                val list = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
                     .orEmpty()
                 destroyRecognizer()
+
+                val text = pickBest(list)
                 if (text.isNotBlank()) onResult?.invoke(text)
                 else onError?.invoke(SpeechRecognizer.ERROR_NO_MATCH)
             }
@@ -84,14 +85,16 @@ class SpeechRecognizerManager(private val context: Context) {
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
-            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+            // en-IN: Hinglish ko Latin letters me likhta hai (hi-IN Devanagari deta hai
+            // aur "tum kaun ho" → "tuma kauna ho" jaisa tootti hai).
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 700L)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 4)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 600L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 500L)
         }
 
         main.post {
@@ -115,6 +118,33 @@ class SpeechRecognizerManager(private val context: Context) {
         listening = false
         main.post { destroyRecognizer() }
     }
+
+    /** 4 candidates me se sabse kaam ka chuno. */
+    private fun pickBest(candidates: List<String>): String {
+        if (candidates.isEmpty()) return ""
+
+        val cleaned = candidates.map { clean(it) }.filter { it.isNotBlank() }
+        if (cleaned.isEmpty()) return ""
+
+        val commandWords = listOf(
+            "khol", "kholo", "open", "torch", "volume", "brightness", "call", "whatsapp",
+            "message", "bhej", "alarm", "reminder", "yaad", "note", "screen", "padh",
+            "krishna", "briefing", "band", "chalu", "search", "dhundh", "battery"
+        )
+
+        return cleaned.maxByOrNull { text ->
+            var score = text.length
+            val lower = text.lowercase()
+            commandWords.count { lower.contains(it) }.let { score += it * 40 }
+            if (lower.startsWith("krishna")) score += 30
+            score
+        } ?: cleaned.first()
+    }
+
+    private fun clean(text: String): String = text
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .trim(',', '.', '!', '?', '-')
 
     private fun destroyRecognizer() {
         runCatching { recognizer?.destroy() }

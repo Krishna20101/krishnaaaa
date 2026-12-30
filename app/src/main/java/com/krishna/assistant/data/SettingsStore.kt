@@ -20,14 +20,12 @@ enum class EngineId(
     val online: Boolean,
     val ready: Boolean = true
 ) {
-    EDGE_MALE("Male · Madhur", "Neural · online · free", true),
-    EDGE_FEMALE("Female · Swara", "Neural · online · free", true),
-    ANDROID("Phone TTS", "Offline · instant fallback", false),
-    PIPER_MALE("Piper · Male (offline)", "On-device neural · one-time 25 MB", false),
-    PIPER_FEMALE("Piper · Female (offline)", "On-device neural · one-time 25 MB", false);
+    ANDROID("Phone voice", "Offline · instant · always works", false),
+    EDGE_MALE("Male · Madhur", "Neural · online", true),
+    EDGE_FEMALE("Female · Swara", "Neural · online", true);
 
     companion object {
-        fun from(raw: String?): EngineId = entries.firstOrNull { it.name == raw } ?: EDGE_MALE
+        fun from(raw: String?): EngineId = entries.firstOrNull { it.name == raw } ?: ANDROID
     }
 }
 

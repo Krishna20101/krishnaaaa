@@ -13,9 +13,9 @@ import org.json.JSONObject
  *
  * Endpoint : POST https://api.prod.adaptionlabs.ai/api/v1/chat/completions
  * Auth     : Authorization: Bearer pt_live_...
- * Free tier: 1250 credits (~ millions of tokens on flash models), 25 RPM
  *
- * Default model: glm-5.3-flash — sabse sasta + 1M context + image support.
+ * Agar chuna hua model 5xx/429 de (provider down / rate limit), to app khud
+ * doosre model par switch kar leta hai — user ko error nahi dikhta.
  */
 class AdaptionProvider(
     private val vault: KeyVault,
@@ -35,19 +35,49 @@ class AdaptionProvider(
 
         val messages = JSONArray()
         messages.put(JSONObject().put("role", "system").put("content", system))
-        history.takeLast(8).forEach { msg ->
+        history.takeLast(10).forEach { msg ->
             messages.put(JSONObject().put("role", msg.role).put("content", msg.text))
         }
         messages.put(JSONObject().put("role", "user").put("content", userText))
 
+        val chain = buildList {
+            add(model)
+            MODELS.filter { it != model }.forEach { add(it) }
+        }.take(3)
+
+        var lastError = "Adaption: no model responded"
+
+        for (candidate in chain) {
+            val result = try {
+                call(apiKey, candidate, messages)
+            } catch (t: Throwable) {
+                CallResult(null, t.message ?: "network error", retryNext = true)
+            }
+
+            if (result.text != null) return result.text
+
+            lastError = result.error ?: lastError
+            if (!result.retryNext) break
+        }
+
+        throw IllegalStateException(lastError)
+    }
+
+    private data class CallResult(
+        val text: String?,
+        val error: String? = null,
+        val retryNext: Boolean = false
+    )
+
+    private fun call(apiKey: String, modelName: String, messages: JSONArray): CallResult {
         val body = JSONObject()
-            .put("model", model)
+            .put("model", modelName)
             .put("messages", messages)
             .put("temperature", 0.85)
-            .put("max_tokens", 512)
+            .put("max_tokens", 400)
             .toString()
 
-        val attempt = { repeat: Boolean ->
+        fun send(): CallResult {
             val request = Request.Builder()
                 .url(ENDPOINT)
                 .addHeader("Authorization", "Bearer $apiKey")
@@ -58,34 +88,63 @@ class AdaptionProvider(
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
 
-                if (response.code == 429 && !repeat) {
-                    // Free tier 25 RPM — thoda ruk ke ek baar aur try karo
-                    val waitMs = (response.header("Retry-After")?.toIntOrNull()?.times(1000L) ?: 2500L)
-                        .coerceAtMost(6000L)
-                    Thread.sleep(waitMs)
-                    return@use Pair(429, raw)
-                }
-
                 if (!response.isSuccessful) {
-                    throw IllegalStateException("Adaption ${response.code}: ${raw.take(160)}")
+                    val friendly = friendlyError(response.code, raw)
+                    return CallResult(
+                        text = null,
+                        error = friendly,
+                        // 5xx = provider issue → agla model try karo
+                        retryNext = response.code >= 500 || response.code == 429
+                    )
                 }
 
-                val content = JSONObject(raw)
-                    .getJSONArray("choices")
-                    .getJSONObject(0)
-                    .getJSONObject("message")
-                    .optString("content", "")
+                val content = try {
+                    JSONObject(raw)
+                        .getJSONArray("choices")
+                        .getJSONObject(0)
+                        .getJSONObject("message")
+                        .optString("content", "")
+                } catch (t: Throwable) {
+                    ""
+                }
 
-                if (content.isBlank()) throw IllegalStateException("Adaption: blank reply")
-                return@use Pair(200, content.trim())
+                return if (content.isBlank()) {
+                    CallResult(null, "Adaption: empty reply from $modelName", retryNext = true)
+                } else {
+                    CallResult(content.trim())
+                }
             }
         }
 
-        var result = attempt(false)
-        if (result.first == 429) result = attempt(true)
-        if (result.first != 200) throw IllegalStateException("Adaption 429: rate limit")
+        var result = send()
 
-        return result.second
+        // 429 — thoda ruk ke ek baar aur
+        if (result.error?.contains("429") == true) {
+            Thread.sleep(2000)
+            result = send()
+        }
+
+        return result
+    }
+
+    private fun friendlyError(code: Int, raw: String): String {
+        val message = try {
+            JSONObject(raw).optString("message", "").ifBlank {
+                JSONObject(raw).optJSONObject("error")?.optString("message", "").orEmpty()
+            }
+        } catch (t: Throwable) {
+            ""
+        }
+
+        return when {
+            code == 429 -> "Adaption 429: rate limit (free plan = 25/min)"
+            code == 401 -> "Adaption 401: API key invalid"
+            code == 402 || code == 403 -> "Adaption $code: credits/permission issue"
+            code >= 500 -> "Adaption $code: model server down" +
+                if (message.isNotBlank()) " ($message)" else ""
+            message.isNotBlank() -> "Adaption $code: $message"
+            else -> "Adaption $code"
+        }
     }
 
     companion object {
@@ -94,7 +153,6 @@ class AdaptionProvider(
 
         const val DEFAULT_MODEL = "glm-5.3-flash"
 
-        /** UI me dikhne wale models — credits/minute ke hisaab se sasta pehle. */
         val MODELS = listOf(
             "glm-5.3-flash",
             "gemma-4-31b-it",
@@ -104,11 +162,11 @@ class AdaptionProvider(
         )
 
         fun describe(model: String): String = when (model) {
-            "glm-5.3-flash" -> "Best default · sasta · 1M context · vision"
-            "gemma-4-31b-it" -> "Sabse sasta · 256K · vision"
-            "deepseek-v4.1-flash-1017" -> "Fast · sasta · 1M context · vision"
-            "qwen3.5-397b" -> "Sabse smart · mehenga"
-            "glm-5.2" -> "Bada model · sirf text · mehenga"
+            "glm-5.3-flash" -> "Best default · cheap · 1M context · vision"
+            "gemma-4-31b-it" -> "Cheapest · 256K · vision"
+            "deepseek-v4.1-flash-1017" -> "Fast · cheap · 1M context · vision"
+            "qwen3.5-397b" -> "Smartest · costly"
+            "glm-5.2" -> "Big model · text only"
             else -> ""
         }
     }

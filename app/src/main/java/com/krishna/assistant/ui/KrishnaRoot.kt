@@ -64,7 +64,6 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
     val audit by vm.audit.collectAsState()
     val autoSend by vm.autoSend.collectAsState()
     val bubbleOn by vm.bubbleOn.collectAsState()
-    val piperStatus by vm.piperStatus.collectAsState()
     val adaptionModel by vm.adaptionModel.collectAsState()
 
     var tab by remember { mutableIntStateOf(0) }
@@ -245,7 +244,6 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
                     alwaysListening = alwaysListening,
                     autoSend = autoSend,
                     bubbleOn = bubbleOn,
-                    piperStatus = piperStatus,
                     onEngineChange = { vm.setEngine(it) },
                     onRateChange = { vm.setRate(it) },
                     onSaveKey = { name, value -> vm.saveKey(name, value) },
@@ -255,7 +253,6 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
                         else vm.toggleAlwaysListening()
                     },
                     onToggleAutoSend = { vm.toggleAutoSend() },
-                    onRetryPiper = { vm.retryPiperDownload() },
                     onToggleBubble = {
                         if (com.krishna.assistant.service.KrishnaBubbleService.canDraw(context)) {
                             vm.toggleBubble()

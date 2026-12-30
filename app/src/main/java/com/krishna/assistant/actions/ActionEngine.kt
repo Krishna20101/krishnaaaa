@@ -583,8 +583,15 @@ class ActionEngine(
 
         if (message.isBlank()) return Outcome("What message should I send?", false)
 
+        // Contact ka number mila to deep link (sabse pakka), warna in-app search
+        val number = Contacts.findNumber(context, target)
         val flow = WhatsAppFlow(context)
-        val result = flow.send(target, message, flags.autoSendWhatsApp)
+        val result = flow.send(
+            contactName = target,
+            message = message,
+            autoSend = flags.autoSendWhatsApp,
+            phoneNumber = number
+        )
         memory.log("whatsapp flow [$target] step=${result.step} ok=${result.ok}")
         return Outcome(result.message, result.ok)
     }
