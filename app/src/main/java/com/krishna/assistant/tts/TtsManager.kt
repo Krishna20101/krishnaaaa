@@ -70,6 +70,8 @@ class TtsManager(context: Context) {
 
     fun piperSizeMb(voice: PiperTtsEngine.Voice): Long = piper.modelSizeMb(voice)
 
+    fun piperLastError(): String = piper.lastErrorText()
+
     private suspend fun edgeThenFallback(
         text: String,
         voice: String,

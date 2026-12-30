@@ -26,21 +26,27 @@ import java.util.concurrent.TimeUnit
  */
 class PiperTtsEngine(private val context: Context) : TtsEngine {
 
-    enum class Voice(val dirName: String, val url: String) {
+    enum class Voice(val dirName: String, val url: String, val altUrl: String? = null) {
         MALE(
             "hi_IN-pratham-medium-int8",
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-pratham-medium-int8.tar.bz2"
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-pratham-medium-int8.tar.bz2",
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-rohan-medium-int8.tar.bz2"
         ),
         FEMALE(
             "hi_IN-priyamvada-medium-int8",
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2"
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2",
+            null
         )
     }
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .callTimeout(600, TimeUnit.SECONDS)
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.SECONDS)   // bade file — overall limit nahi
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     @Volatile
@@ -52,11 +58,14 @@ class PiperTtsEngine(private val context: Context) : TtsEngine {
     @Volatile
     private var lastError: String? = null
 
+    fun lastErrorText(): String = lastError ?: ""
+    fun isModelReady(voice: Voice): Boolean = isReady(voice)
+
     private var player: MediaPlayer? = null
 
     // ---------- Model management ----------
 
-    fun isReady(voice: Voice): Boolean = modelDir(voice)?.let { File(it, "model.onnx").exists() } == true
+    fun isReady(voice: Voice): Boolean = modelDir(voice) != null
 
     fun modelSizeMb(voice: Voice): Long {
         val dir = File(modelsRoot(), voice.dirName)
@@ -66,76 +75,152 @@ class PiperTtsEngine(private val context: Context) : TtsEngine {
 
     private fun modelsRoot(): File = File(context.filesDir, "piper").apply { mkdirs() }
 
+    /** Model folder = jisme tokens.txt + koi bhi .onnx ho (int8 naam alag ho sakta hai). */
     private fun modelDir(voice: Voice): String? {
         val root = File(modelsRoot(), voice.dirName)
         if (!root.exists()) return null
-        val direct = File(root, "model.onnx")
-        if (direct.exists()) return root.absolutePath
-        return root.walkTopDown().firstOrNull { it.name == "model.onnx" }?.parentFile?.absolutePath
+
+        val candidates = root.walkTopDown()
+            .filter { it.isDirectory }
+            .filter { dir ->
+                File(dir, "tokens.txt").exists() &&
+                    (dir.listFiles()?.any { it.isFile && it.name.endsWith(".onnx") } == true)
+            }
+            .toList()
+
+        return candidates.minByOrNull { it.absolutePath.length }?.absolutePath
     }
 
-    /** Download + extract — sirf ek baar. Progress 0..100 callback. */
+    private fun onnxFile(dir: String): File {
+        val folder = File(dir)
+        val files = folder.listFiles()?.filter { it.isFile && it.name.endsWith(".onnx") } ?: emptyList()
+        return files.firstOrNull { it.name == "model.onnx" }
+            ?: files.firstOrNull { it.name.contains("model") }
+            ?: files.first()
+    }
+
+    private fun espeakDir(dir: String): String {
+        val root = File(dir)
+        val direct = File(root, "espeak-ng-data")
+        if (direct.exists()) return direct.absolutePath
+        return root.walkTopDown().firstOrNull { it.isDirectory && it.name == "espeak-ng-data" }?.absolutePath
+            ?: direct.absolutePath
+    }
+
+    /**
+     * Download + extract — ek hi baar.
+     * Resume support: adhoora file ho to Range header se aage se utarta hai.
+     * 3 attempts, har attempt ka exact error status me dikhta hai.
+     */
     suspend fun download(voice: Voice, onProgress: (Int, String) -> Unit): Boolean = withContext(Dispatchers.IO) {
         if (isReady(voice)) {
             onProgress(100, "Voice model already downloaded")
             return@withContext true
         }
 
-        val archive = File(File(context.cacheDir, "piper_dl").apply { mkdirs() }, "${voice.dirName}.tar.bz2")
-        try {
-            onProgress(0, "Downloading voice model…")
+        val dlDir = File(File(context.cacheDir, "piper_dl").apply { mkdirs() }, voice.dirName)
+        dlDir.mkdirs()
+        val archive = File(dlDir, "model.tar.bz2")
 
-            val request = Request.Builder().url(voice.url).build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    lastError = "Download failed: HTTP ${response.code}"
-                    onProgress(0, lastError!!)
-                    return@withContext false
+        var lastFailure = "Unknown error"
+        repeat(3) { attempt ->
+            try {
+                onProgress(0, if (attempt == 0) "Downloading voice model…" else "Retry ${attempt + 1}/3…")
+                val url = if (attempt >= 1 && voice.altUrl != null) voice.altUrl else voice.url
+                val ok = fetchTo(archive, url, onProgress)
+                if (!ok) {
+                    lastFailure = lastError ?: "download failed"
+                    return@repeat
                 }
 
-                val body = response.body ?: run {
-                    lastError = "Empty download"
-                    return@withContext false
+                val mb = archive.length() / (1024 * 1024)
+                if (archive.length() < 3 * 1024 * 1024) {
+                    lastFailure = "File too small (${mb} MB) — download incomplete"
+                    archive.delete()
+                    return@repeat
                 }
-                val total = body.contentLength()
-                body.byteStream().use { input ->
-                    FileOutputStream(archive).use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var written = 0L
-                        var lastPercent = -1
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            written += read
-                            if (total > 0) {
-                                val percent = (written * 100 / total).toInt()
-                                if (percent != lastPercent && percent % 5 == 0) {
-                                    lastPercent = percent
-                                    onProgress(percent, "Downloading voice model $percent%")
-                                }
+
+                onProgress(97, "Installing voice model…")
+                val target = File(modelsRoot(), voice.dirName)
+                target.deleteRecursively()
+                extract(archive, target)
+
+                if (!isReady(voice)) {
+                    lastFailure = "Extract finished but model files missing"
+                    return@repeat
+                }
+
+                archive.delete()
+                lastError = null
+                onProgress(100, "Voice ready (offline, ${modelSizeMb(voice)} MB)")
+                return@withContext true
+            } catch (t: Throwable) {
+                lastFailure = t.message ?: t::class.java.simpleName
+                lastError = lastFailure
+                onProgress(0, "Attempt ${attempt + 1} failed: $lastFailure")
+            }
+        }
+
+        lastError = lastFailure
+        onProgress(0, "Download failed: $lastFailure")
+        false
+    }
+
+    /** HTTP fetch with resume. */
+    private fun fetchTo(archive: File, url: String, onProgress: (Int, String) -> Unit): Boolean {
+        val existing = if (archive.exists()) archive.length() else 0L
+
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Krishna/1.0 (Android)")
+            .header("Accept", "application/octet-stream")
+        if (existing > 0) builder.header("Range", "bytes=$existing-")
+
+        client.newCall(builder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                lastError = "HTTP ${response.code} from model host"
+                return false
+            }
+
+            val body = response.body
+            if (body == null) {
+                lastError = "Empty response body"
+                return false
+            }
+
+            val append = response.code == 206 && existing > 0
+            val total = body.contentLength() + if (append) existing else 0L
+            if (append) {
+                // adhoora file aage se
+            } else if (archive.exists()) {
+                archive.delete()
+            }
+
+            body.byteStream().use { input ->
+                FileOutputStream(archive, append).use { output ->
+                    val buffer = ByteArray(128 * 1024)
+                    var written = if (append) existing else 0L
+                    var lastPercent = -1
+
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        written += read
+
+                        if (total > 0) {
+                            val percent = (written * 100 / total).toInt().coerceIn(0, 99)
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                val mb = written / (1024 * 1024)
+                                onProgress(percent, "Downloading voice $percent% · ${mb} MB")
                             }
                         }
                     }
+                    output.flush()
                 }
             }
-
-            onProgress(96, "Installing voice model…")
-            extract(archive, File(modelsRoot(), voice.dirName))
-            archive.delete()
-
-            if (!isReady(voice)) {
-                lastError = "Model files missing after extract"
-                onProgress(0, lastError!!)
-                return@withContext false
-            }
-
-            onProgress(100, "Voice model ready (offline)")
-            true
-        } catch (t: Throwable) {
-            lastError = t.message ?: "Download error"
-            onProgress(0, lastError!!)
-            false
+            return true
         }
     }
 
@@ -226,9 +311,9 @@ class PiperTtsEngine(private val context: Context) : TtsEngine {
             val config = OfflineTtsConfig(
                 model = OfflineTtsModelConfig(
                     vits = OfflineTtsVitsModelConfig(
-                        model = File(dir, "model.onnx").absolutePath,
+                        model = onnxFile(dir).absolutePath,
                         tokens = File(dir, "tokens.txt").absolutePath,
-                        dataDir = File(dir, "espeak-ng-data").absolutePath
+                        dataDir = espeakDir(dir)
                     ),
                     numThreads = 2,
                     debug = false,

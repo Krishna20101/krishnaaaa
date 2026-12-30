@@ -94,6 +94,9 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private val _bubbleOn = MutableStateFlow(false)
     val bubbleOn = _bubbleOn.asStateFlow()
 
+    private val _piperStatus = MutableStateFlow("")
+    val piperStatus = _piperStatus.asStateFlow()
+
     private val _adaptionModel = MutableStateFlow(com.krishna.assistant.ai.AdaptionProvider.DEFAULT_MODEL)
     val adaptionModel = _adaptionModel.asStateFlow()
 
@@ -165,19 +168,32 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private fun preparePiper(voice: PiperTtsEngine.Voice) {
         if (tts.piperReady(voice)) {
             _status.value = "Offline voice ready (${tts.piperSizeMb(voice)} MB on device)"
+            _piperStatus.value = "Ready · ${tts.piperSizeMb(voice)} MB on device"
             return
         }
         viewModelScope.launch {
             _status.value = "Preparing offline voice…"
+            _piperStatus.value = "Starting download…"
             val ok = try {
-                tts.preparePiper(voice) { _, msg -> _status.value = msg }
+                tts.preparePiper(voice) { _, msg ->
+                    _status.value = msg
+                    _piperStatus.value = msg
+                }
             } catch (t: Throwable) {
+                _piperStatus.value = "Error: ${t.message ?: "unknown"}"
                 false
             }
-            _status.value = if (ok) {
-                "Offline voice ready (${tts.piperSizeMb(voice)} MB)"
+
+            if (ok) {
+                _status.value = "Offline voice ready (${tts.piperSizeMb(voice)} MB)"
+                _piperStatus.value = "Ready · ${tts.piperSizeMb(voice)} MB on device"
+                memory.log("piper ready ${voice.name}")
             } else {
-                "Offline voice download failed — phone voice will be used"
+                val reason = tts.piperLastError().ifBlank { "unknown error" }
+                _status.value = "Offline voice failed — phone voice used"
+                _piperStatus.value = "Failed: $reason"
+                memory.log("piper fail: $reason")
+                refreshAudit()
             }
         }
     }
