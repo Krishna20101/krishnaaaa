@@ -26,13 +26,13 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build debug APK
+      - name: Build signed release APK
         env:
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: "0.${{ github.run_number }}"
         run: |
           set +e
-          gradle assembleDebug --no-daemon --stacktrace > build.log 2>&1
+          gradle assembleRelease --no-daemon --stacktrace > build.log 2>&1
           STATUS=$?
           if [ $STATUS -ne 0 ]; then
             echo "===== BUILD FAILED — first errors ====="
@@ -46,11 +46,18 @@ jobs:
             exit 1
           fi
           echo "BUILD OK"
+          APK=app/build/outputs/apk/release/app-release.apk
+          ls -lh "$APK"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "===== apksigner verify ====="
+          "$BT/apksigner" verify --verbose --print-certs "$APK" || echo "SIGNATURE VERIFY FAILED"
+          echo "===== badging ====="
+          "$BT/aapt2" dump badging "$APK" | head -8 || true
 
       - name: Prepare artifacts
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk "out/Krishna-v0.${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "out/Krishna-v0.${{ github.run_number }}.apk"
           cd out && sha256sum *.apk > SHA256SUMS.txt && ls -lh
 
       - name: Upload APK as artifact
@@ -70,9 +77,14 @@ jobs:
             Commit: `${{ github.sha }}`
             Branch: `${{ github.ref_name }}`
 
-            **Install kaise karein:**
-            1. Neeche `Krishna-v0.${{ github.run_number }}.apk` download karo
-            2. Phone me kholein → "Install unknown apps" allow karo
-            3. Install → done ✅
+            **Install kaise karein (dhyan se):**
+            1. `Krishna-v0.${{ github.run_number }}.apk` **Chrome** me download karo (Instagram/WhatsApp ke andar wale browser se nahi — file adhoori aati hai)
+            2. Download poora hone do (~16 MB). `Files` app → `Downloads` → APK tap karo
+            3. "Install unknown apps" / "Unknown sources" allow karo
+            4. Play Protect msg aaye to **More details → Install anyway**
+            5. Purani version hai to pehle uninstall karo, phir install
+
+            **Ye APK:** release-signed (v1+v2+v3), non-debug, Android 7.0+ (API 24+)
+            `SHA256SUMS.txt` me checksum hai.
           files: out/*
           fail_on_unmatched_files: true

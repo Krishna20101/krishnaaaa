@@ -10,11 +10,26 @@ android {
 
     defaultConfig {
         applicationId = "com.krishna.assistant"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
         versionCode = (System.getenv("VERSION_CODE") ?: "1").toIntOrNull() ?: 1
         versionName = System.getenv("VERSION_NAME") ?: "1.0"
         resourceConfigurations += listOf("en", "hi")
+    }
+
+    signingConfigs {
+        create("release") {
+            // Stable key — isi se future updates bhi install honge
+            storeFile = file("../keystore/krishna.p12")
+            storePassword = "krishna123"
+            keyAlias = "krishna"
+            keyPassword = "krishna123"
+            storeType = "PKCS12"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = false
+        }
     }
 
     buildTypes {
@@ -23,6 +38,8 @@ android {
         }
         release {
             isMinifyEnabled = false
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
