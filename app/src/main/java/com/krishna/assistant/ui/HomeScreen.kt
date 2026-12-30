@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material3.Icon
@@ -72,6 +73,7 @@ private val quickActions = listOf(
 fun HomeScreen(
     status: String,
     speaking: Boolean,
+    listening: Boolean,
     engineTitle: String,
     onMicTap: () -> Unit,
     onQuickAction: (String) -> Unit,
@@ -147,7 +149,7 @@ fun HomeScreen(
             Box(contentAlignment = Alignment.Center) {
                 KrishnaOrb(
                     modifier = Modifier.size(260.dp * orbScale),
-                    active = true,
+                    active = listening || speaking,
                     speaking = speaking
                 )
             }
@@ -158,12 +160,12 @@ fun HomeScreen(
 
             Spacer(Modifier.height(22.dp))
 
-            MicButton(speaking = speaking, onClick = onMicTap)
+            MicButton(speaking = speaking, listening = listening, onClick = onMicTap)
 
             Spacer(Modifier.height(10.dp))
 
             Text(
-                text = "bolne ke liye tap karo",
+                text = if (listening) "sun raha hoon… baat karo" else "bolne ke liye tap karo",
                 color = TextSecondary,
                 fontSize = 11.sp
             )
@@ -231,7 +233,7 @@ private fun StatusChip(text: String, speaking: Boolean) {
 }
 
 @Composable
-private fun MicButton(speaking: Boolean, onClick: () -> Unit) {
+private fun MicButton(speaking: Boolean, listening: Boolean, onClick: () -> Unit) {
     val glow by rememberInfiniteTransition(label = "glow").animateFloat(
         initialValue = 0.35f,
         targetValue = 0.85f,
@@ -270,8 +272,8 @@ private fun MicButton(speaking: Boolean, onClick: () -> Unit) {
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Rounded.Mic,
-                contentDescription = "Bolna shuru karo",
+                imageVector = if (listening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                contentDescription = if (listening) "Rok do" else "Bolna shuru karo",
                 tint = ringColor,
                 modifier = Modifier.size(38.dp)
             )

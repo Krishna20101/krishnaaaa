@@ -1,0 +1,340 @@
+package com.krishna.assistant
+
+import android.app.Application
+import android.speech.SpeechRecognizer
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.krishna.assistant.ai.AiRouter
+import com.krishna.assistant.ai.ChatMessage
+import com.krishna.assistant.ai.KrishnaPersona
+import com.krishna.assistant.data.EngineId
+import com.krishna.assistant.data.SettingsStore
+import com.krishna.assistant.security.KeyVault
+import com.krishna.assistant.tts.SpeakCallbacks
+import com.krishna.assistant.tts.TtsManager
+import com.krishna.assistant.voice.SpeechRecognizerManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * Krishna ka dimaag — pura voice loop yahan chalta hai:
+ *   mic → text → AI → reply → awaaz → phir se mic
+ */
+class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val prefs = SettingsStore(app)
+    private val vault = KeyVault(app)
+    private val tts = TtsManager(app)
+    private val router = AiRouter(vault)
+    private val stt = SpeechRecognizerManager(app)
+
+    // ---------- UI state ----------
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val messages = _messages.asStateFlow()
+
+    private val _status = MutableStateFlow("Ready hoon, Boss.")
+    val status = _status.asStateFlow()
+
+    private val _listening = MutableStateFlow(false)
+    val listening = _listening.asStateFlow()
+
+    private val _speaking = MutableStateFlow(false)
+    val speaking = _speaking.asStateFlow()
+
+    private val _thinking = MutableStateFlow(false)
+    val thinking = _thinking.asStateFlow()
+
+    private val _partial = MutableStateFlow("")
+    val partial = _partial.asStateFlow()
+
+    private val _provider = MutableStateFlow("")
+    val provider = _provider.asStateFlow()
+
+    private val _alwaysListening = MutableStateFlow(false)
+    val alwaysListening = _alwaysListening.asStateFlow()
+
+    private val _engine = MutableStateFlow(EngineId.EDGE_MALE)
+    val engine = _engine.asStateFlow()
+
+    private val _rate = MutableStateFlow(0)
+    val rate = _rate.asStateFlow()
+
+    private val _keys = MutableStateFlow<Map<String, String>>(emptyMap())
+    val keys = _keys.asStateFlow()
+
+    private var awaitCommand = false
+    private var rateValue = 0
+    private var restartJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            prefs.engine.collect {
+                _engine.value = it
+                tts.engineId = it
+            }
+        }
+        viewModelScope.launch {
+            prefs.ratePercent.collect {
+                _rate.value = it
+                rateValue = it
+            }
+        }
+        refreshKeys()
+        wireSpeech()
+    }
+
+    // ---------- Keys ----------
+
+    fun refreshKeys() {
+        _keys.value = KeyVault.ALL.associateWith { vault.masked(it) }
+    }
+
+    fun saveKey(keyName: String, value: String) {
+        vault.put(keyName, value)
+        refreshKeys()
+        _status.value = if (value.isBlank()) "Key hata di" else "Key save ho gayi 🔒"
+    }
+
+    fun setEngine(id: EngineId) {
+        viewModelScope.launch { prefs.setEngine(id) }
+    }
+
+    fun setRate(percent: Int) {
+        viewModelScope.launch { prefs.setRate(percent) }
+    }
+
+    // ---------- Voice loop ----------
+
+    private fun wireSpeech() {
+        stt.onPartial = { text -> _partial.value = text }
+
+        stt.onResult = { text ->
+            _listening.value = false
+            _partial.value = ""
+            handleRecognized(text)
+        }
+
+        stt.onError = { code ->
+            _listening.value = false
+            _partial.value = ""
+            when (code) {
+                SpeechRecognizer.ERROR_NO_MATCH,
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                    _status.value = "Kuch sunai nahi diya"
+                    restartIfAlwaysListening()
+                }
+
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                    _status.value = "Mic permission chahiye"
+
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                    _status.value = "Mic busy — dobara try karo"
+                    restartIfAlwaysListening(800)
+                }
+
+                SpeechRecognizer.ERROR_NETWORK,
+                SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                    _status.value = "Internet chahiye (speech ke liye)"
+
+                else -> {
+                    _status.value = "Mic error ($code)"
+                    restartIfAlwaysListening(1000)
+                }
+            }
+        }
+    }
+
+    /** Mic button (manual). */
+    fun startListening() {
+        restartJob?.cancel()
+        awaitCommand = true
+        _partial.value = ""
+        _listening.value = true
+        _status.value = "Sun raha hoon…"
+        stt.start()
+    }
+
+    fun stopListening() {
+        stt.cancel()
+        _listening.value = false
+        _partial.value = ""
+        awaitCommand = false
+        _status.value = "Ready hoon, Boss."
+    }
+
+    fun toggleMic() {
+        if (_listening.value) stopListening() else startListening()
+    }
+
+    /** Always-listening mode: "Krishna" bolne par hi command maanta hai. */
+    fun toggleAlwaysListening() {
+        val next = !_alwaysListening.value
+        _alwaysListening.value = next
+        if (next) {
+            awaitCommand = false
+            startAlwaysListeningLoop()
+        } else {
+            restartJob?.cancel()
+            stt.cancel()
+            _listening.value = false
+            _status.value = "Ready hoon, Boss."
+        }
+    }
+
+    private fun startAlwaysListeningLoop() {
+        if (!_alwaysListening.value || _speaking.value || _thinking.value) return
+        awaitCommand = false
+        _listening.value = true
+        _status.value = "Sun raha hoon… \"Krishna\" bolo"
+        stt.start()
+    }
+
+    private fun restartIfAlwaysListening(delayMs: Long = 500) {
+        if (!_alwaysListening.value) return
+        restartJob?.cancel()
+        restartJob = viewModelScope.launch {
+            delay(delayMs)
+            startAlwaysListeningLoop()
+        }
+    }
+
+    private fun handleRecognized(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty()) {
+            restartIfAlwaysListening()
+            return
+        }
+
+        val hasWake = WAKE_WORDS.any { text.contains(it, ignoreCase = true) }
+
+        if (!awaitCommand && !hasWake) {
+            // always-listening me bina wake word ke kuch nahi karna
+            restartIfAlwaysListening()
+            return
+        }
+
+        val command = stripWake(text)
+
+        if (command.isBlank()) {
+            // sirf "Krishna" bola → ack do, phir command ka wait
+            awaitCommand = true
+            viewModelScope.launch {
+                speak("Haan Boss?")
+            }
+            return
+        }
+
+        awaitCommand = false
+        send(command)
+    }
+
+    private fun stripWake(text: String): String {
+        var out = text
+        WAKE_WORDS.forEach { out = out.replace(it, " ", ignoreCase = true) }
+        return out.replace(Regex("\\s+"), " ").trim().trim(',', '.', '-', '!', '?')
+    }
+
+    // ---------- Chat ----------
+
+    fun send(text: String) {
+        val userText = text.trim()
+        if (userText.isEmpty()) return
+
+        _messages.value = _messages.value + ChatMessage("user", userText)
+        if (!router.hasAnyKey) {
+            _messages.value = _messages.value + ChatMessage(
+                "assistant",
+                "Boss, pehle Settings → AI Keys me Gemini ya Mercury ki key daalo."
+            )
+            _status.value = "AI key missing"
+            speak("Boss, pehle settings me AI key daalo.")
+            return
+        }
+
+        _thinking.value = true
+        _status.value = "Soch raha hoon…"
+
+        viewModelScope.launch {
+            val history = _messages.value.dropLast(1)
+            val result = router.complete(KrishnaPersona.SYSTEM, history, userText)
+            _thinking.value = false
+
+            if (result.ok && result.text != null) {
+                _provider.value = result.provider.orEmpty()
+                _messages.value = _messages.value + ChatMessage("assistant", result.text)
+                speak(result.text)
+            } else {
+                val err = result.error ?: "Kuch galat ho gaya"
+                _messages.value = _messages.value + ChatMessage("assistant", "⚠️ $err")
+                _status.value = "AI fail: ${err.take(60)}"
+                restartIfAlwaysListening(1200)
+            }
+        }
+    }
+
+    fun speak(text: String) {
+        viewModelScope.launch { speakInternal(text) }
+    }
+
+    private suspend fun speakInternal(text: String) {
+        if (text.isBlank()) return
+        _speaking.value = true
+        _status.value = "Bol raha hoon…"
+
+        tts.speak(
+            text = text,
+            ratePercent = rateValue,
+            cb = SpeakCallbacks(
+                onStart = { _speaking.value = true },
+                onDone = {
+                    _speaking.value = false
+                    _status.value = "Ready hoon, Boss."
+                    restartIfAlwaysListening(400)
+                },
+                onError = { err ->
+                    _speaking.value = false
+                    _status.value = err
+                    restartIfAlwaysListening(600)
+                },
+                onInfo = { msg -> _status.value = msg }
+            )
+        )
+    }
+
+    fun stopAll() {
+        restartJob?.cancel()
+        stt.cancel()
+        tts.stop()
+        _listening.value = false
+        _speaking.value = false
+        _thinking.value = false
+        _partial.value = ""
+        _status.value = "Ruk gaya"
+    }
+
+    fun clearChat() {
+        _messages.value = emptyList()
+        _provider.value = ""
+    }
+
+    override fun onCleared() {
+        restartJob?.cancel()
+        stt.cancel()
+        tts.release()
+        super.onCleared()
+    }
+
+    companion object {
+        private val WAKE_WORDS = listOf(
+            "hey krishna",
+            "hay krishna",
+            "ok krishna",
+            "o krishna",
+            "are krishna",
+            "krishna"
+        )
+    }
+}

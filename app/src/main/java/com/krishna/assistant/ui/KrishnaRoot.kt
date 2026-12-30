@@ -1,10 +1,15 @@
 package com.krishna.assistant.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -14,68 +19,64 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.krishna.assistant.data.EngineId
-import com.krishna.assistant.data.SettingsStore
-import com.krishna.assistant.tts.SpeakCallbacks
-import com.krishna.assistant.tts.TtsManager
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.krishna.assistant.KrishnaViewModel
 import com.krishna.assistant.ui.theme.Bg
 import com.krishna.assistant.ui.theme.BgElevated
 import com.krishna.assistant.ui.theme.Cyan
 import com.krishna.assistant.ui.theme.TextSecondary
-import kotlinx.coroutines.launch
 
 @Composable
-fun KrishnaRoot() {
+fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
     val context = LocalContext.current
-    val settings = remember { SettingsStore(context.applicationContext) }
-    val engineId by settings.engine.collectAsState(initial = EngineId.EDGE_MALE)
-    val rate by settings.ratePercent.collectAsState(initial = 0)
-    val tts = remember { TtsManager(context.applicationContext) }
-    val scope = rememberCoroutineScope()
+
+    val messages by vm.messages.collectAsState()
+    val status by vm.status.collectAsState()
+    val listening by vm.listening.collectAsState()
+    val speaking by vm.speaking.collectAsState()
+    val thinking by vm.thinking.collectAsState()
+    val partial by vm.partial.collectAsState()
+    val provider by vm.provider.collectAsState()
+    val engine by vm.engine.collectAsState()
+    val rate by vm.rate.collectAsState()
+    val keys by vm.keys.collectAsState()
+    val alwaysListening by vm.alwaysListening.collectAsState()
 
     var tab by remember { mutableIntStateOf(0) }
-    var status by remember { mutableStateOf("Ready hoon, Boss.") }
-    var speaking by remember { mutableStateOf(false) }
+    var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    LaunchedEffect(engineId) { tts.engineId = engineId }
-
-    DisposableEffect(Unit) {
-        onDispose { tts.release() }
+    val micLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingMicAction?.invoke()
+        } else {
+            Toast.makeText(context, "Mic permission ke bina voice kaam nahi karegi", Toast.LENGTH_LONG)
+                .show()
+        }
+        pendingMicAction = null
     }
 
-    fun say(text: String) {
-        if (text.isBlank()) return
-        scope.launch {
-            speaking = true
-            status = "Bol raha hoon…"
-            tts.speak(
-                text = text,
-                ratePercent = rate,
-                cb = SpeakCallbacks(
-                    onStart = { speaking = true },
-                    onDone = {
-                        speaking = false
-                        status = "Ready hoon, Boss."
-                    },
-                    onError = { err ->
-                        speaking = false
-                        status = err
-                    },
-                    onInfo = { msg -> status = msg }
-                )
-            )
+    fun withMic(action: () -> Unit) {
+        val granted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (granted) {
+            action()
+        } else {
+            pendingMicAction = action
+            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -88,26 +89,21 @@ fun KrishnaRoot() {
                     onClick = { tab = 0 },
                     icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
                     label = { Text("Home") },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Cyan,
-                        selectedTextColor = Cyan,
-                        indicatorColor = Cyan.copy(alpha = 0.12f),
-                        unselectedIconColor = TextSecondary,
-                        unselectedTextColor = TextSecondary
-                    )
+                    colors = navColors()
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
+                    icon = { Icon(Icons.Rounded.Chat, contentDescription = "Chat") },
+                    label = { Text("Chat") },
+                    colors = navColors()
+                )
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
                     icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings") },
                     label = { Text("Settings") },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Cyan,
-                        selectedTextColor = Cyan,
-                        indicatorColor = Cyan.copy(alpha = 0.12f),
-                        unselectedIconColor = TextSecondary,
-                        unselectedTextColor = TextSecondary
-                    )
+                    colors = navColors()
                 )
             }
         }
@@ -117,8 +113,13 @@ fun KrishnaRoot() {
                 0 -> HomeScreen(
                     status = status,
                     speaking = speaking,
-                    engineTitle = "${engineId.title}${if (engineId.online) " · online" else " · offline"}",
-                    onMicTap = { say("Haan Boss? Main sun raha hoon, bolo.") },
+                    listening = listening,
+                    engineTitle = "${engine.title}${if (engine.online) " · online" else " · offline"}",
+                    onMicTap = {
+                        withMic {
+                            if (listening) vm.stopListening() else vm.startListening()
+                        }
+                    },
                     onQuickAction = { name ->
                         Toast.makeText(
                             context,
@@ -128,18 +129,43 @@ fun KrishnaRoot() {
                     }
                 )
 
+                1 -> ChatScreen(
+                    messages = messages,
+                    partial = partial,
+                    thinking = thinking,
+                    listening = listening,
+                    status = status,
+                    providerLabel = provider,
+                    onSend = { vm.send(it) },
+                    onMic = { withMic { vm.startListening() } },
+                    onStop = { vm.stopListening() }
+                )
+
                 else -> SettingsScreen(
-                    engineId = engineId,
+                    engineId = engine,
                     ratePercent = rate,
                     status = status,
-                    onEngineChange = { id ->
-                        scope.launch { settings.setEngine(id) }
-                        status = "Engine: ${id.title}"
+                    keys = keys,
+                    alwaysListening = alwaysListening,
+                    onEngineChange = { vm.setEngine(it) },
+                    onRateChange = { vm.setRate(it) },
+                    onSaveKey = { name, value -> vm.saveKey(name, value) },
+                    onToggleAlwaysListening = {
+                        if (!alwaysListening) withMic { vm.toggleAlwaysListening() }
+                        else vm.toggleAlwaysListening()
                     },
-                    onRateChange = { v -> scope.launch { settings.setRate(v) } },
-                    onTestVoice = { text -> say(text) }
+                    onTestVoice = { vm.speak(it) }
                 )
             }
         }
     }
 }
+
+@Composable
+private fun navColors() = NavigationBarItemDefaults.colors(
+    selectedIconColor = Cyan,
+    selectedTextColor = Cyan,
+    indicatorColor = Cyan.copy(alpha = 0.12f),
+    unselectedIconColor = TextSecondary,
+    unselectedTextColor = TextSecondary
+)

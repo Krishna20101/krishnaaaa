@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,26 +39,44 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.krishna.assistant.data.EngineId
+import com.krishna.assistant.security.KeyVault
 import com.krishna.assistant.ui.theme.Bg
 import com.krishna.assistant.ui.theme.BgCard
 import com.krishna.assistant.ui.theme.Cyan
+import com.krishna.assistant.ui.theme.Success
 import com.krishna.assistant.ui.theme.TextPrimary
 import com.krishna.assistant.ui.theme.TextSecondary
 import kotlin.math.roundToInt
+
+private val keyLabels = mapOf(
+    KeyVault.GEMINI to "Gemini (recommended · free)",
+    KeyVault.MERCURY to "Mercury (Inception)",
+    KeyVault.GROQ to "Groq (fastest)",
+    KeyVault.OPENAI to "OpenAI"
+)
 
 @Composable
 fun SettingsScreen(
     engineId: EngineId,
     ratePercent: Int,
     status: String,
+    keys: Map<String, String>,
+    alwaysListening: Boolean,
     onEngineChange: (EngineId) -> Unit,
     onRateChange: (Int) -> Unit,
+    onSaveKey: (String, String) -> Unit,
+    onToggleAlwaysListening: () -> Unit,
     onTestVoice: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var keyInputs by remember {
+        mutableStateOf(KeyVault.ALL.associateWith { "" })
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -71,10 +92,117 @@ fun SettingsScreen(
             letterSpacing = 6.sp
         )
         Spacer(Modifier.height(4.dp))
-        Text(text = "Awaaz, speed aur engine — sab yahan.", color = TextSecondary, fontSize = 12.sp)
+        Text(text = "Awaaz, dimaag aur keys — sab yahan.", color = TextSecondary, fontSize = 12.sp)
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(22.dp))
 
+        // ---------- AI KEYS ----------
+        GlassCard {
+            SectionLabel("AI BRAIN KEYS")
+            Text(
+                text = "Keys phone me encrypted save hoti hain (Android Keystore). APK me kabhi nahi jaati.",
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+            Spacer(Modifier.height(12.dp))
+
+            KeyVault.ALL.forEach { keyName ->
+                val saved = keys[keyName].orEmpty()
+                Text(
+                    text = keyLabels[keyName] ?: keyName,
+                    color = TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = keyInputs[keyName].orEmpty(),
+                        onValueChange = { v -> keyInputs = keyInputs + (keyName to v) },
+                        modifier = Modifier.weight(1f),
+                        placeholder = {
+                            Text(
+                                text = if (saved.isBlank()) "paste key here" else saved,
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(12.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Cyan.copy(alpha = 0.6f),
+                            unfocusedBorderColor = Cyan.copy(alpha = 0.18f),
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = Cyan
+                        )
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            onSaveKey(keyName, keyInputs[keyName].orEmpty())
+                            keyInputs = keyInputs + (keyName to "")
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Cyan.copy(alpha = 0.16f),
+                            contentColor = Cyan
+                        )
+                    ) {
+                        Text("Save", fontSize = 12.sp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            Text(
+                text = "Priority: Mercury → Gemini → Groq → OpenAI",
+                color = TextSecondary,
+                fontSize = 10.sp
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // ---------- ALWAYS LISTENING ----------
+        GlassCard {
+            SectionLabel("WAKE WORD (BETA)")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "\"Krishna\" sunta rahe", color = TextPrimary, fontSize = 14.sp)
+                    Text(
+                        text = "On rakhne par mic khula rahega, battery thodi zyada lagegi",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+                Switch(
+                    checked = alwaysListening,
+                    onCheckedChange = { onToggleAlwaysListening() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Cyan,
+                        checkedTrackColor = Cyan.copy(alpha = 0.3f),
+                        uncheckedThumbColor = TextSecondary,
+                        uncheckedTrackColor = BgCard
+                    )
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Offline neural wake-word engine (Vosk) Phase 2 me aayega.",
+                color = TextSecondary,
+                fontSize = 10.sp
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // ---------- VOICE ENGINE ----------
         GlassCard {
             SectionLabel("VOICE ENGINE")
             Text(
@@ -94,12 +222,17 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
+        // ---------- SPEED ----------
         GlassCard {
             SectionLabel("SPEED")
             Text(
-                text = if (ratePercent == 0) "Normal (0%)" else if (ratePercent > 0) "+$ratePercent% tez" else "$ratePercent% dheema",
+                text = when {
+                    ratePercent == 0 -> "Normal (0%)"
+                    ratePercent > 0 -> "+$ratePercent% tez"
+                    else -> "$ratePercent% dheema"
+                },
                 color = TextPrimary,
                 fontSize = 13.sp
             )
@@ -116,8 +249,9 @@ fun SettingsScreen(
             )
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
+        // ---------- VOICE TEST ----------
         GlassCard {
             SectionLabel("VOICE TEST")
             var text by remember {
@@ -137,7 +271,7 @@ fun SettingsScreen(
                     cursorColor = Cyan
                 )
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Button(
                 onClick = { onTestVoice(text) },
                 modifier = Modifier.fillMaxWidth(),
@@ -149,24 +283,19 @@ fun SettingsScreen(
             ) {
                 Text(text = "🔊  Sunao", fontWeight = FontWeight.SemiBold)
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Text(text = status, color = TextSecondary, fontSize = 11.sp)
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
+        // ---------- ABOUT ----------
         GlassCard {
             SectionLabel("ABOUT")
             InfoLine("App", "Krishna")
             InfoLine("Version", com.krishna.assistant.BuildConfig.VERSION_NAME)
-            InfoLine("Phase", "0 · foundation")
+            InfoLine("Phase", "1 · voice + brain")
             InfoLine("Build", "GitHub Actions")
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Keys kabhi app me hardcode nahi hongi — Settings me paste hongi (encrypted).",
-                color = TextSecondary,
-                fontSize = 11.sp
-            )
         }
 
         Spacer(Modifier.height(28.dp))
@@ -174,17 +303,16 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun GlassCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+private fun GlassCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(BgCard.copy(alpha = 0.85f))
             .border(1.dp, Cyan.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
-            .padding(16.dp)
-    ) {
-        content()
-    }
+            .padding(16.dp),
+        content = content
+    )
 }
 
 @Composable
@@ -259,6 +387,8 @@ private fun EngineRow(option: EngineId, selected: Boolean, onClick: () -> Unit) 
             ) {
                 Text(text = "soon", color = TextSecondary, fontSize = 9.sp)
             }
+        } else if (selected) {
+            Text(text = "active", color = Success, fontSize = 9.sp)
         }
     }
 }
