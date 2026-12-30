@@ -8,9 +8,14 @@ import com.krishna.assistant.actions.ActionEngine
 import com.krishna.assistant.ai.AiRouter
 import com.krishna.assistant.ai.ChatMessage
 import com.krishna.assistant.ai.KrishnaPersona
+import com.krishna.assistant.data.AppFlags
 import com.krishna.assistant.data.EngineId
 import com.krishna.assistant.data.SettingsStore
 import com.krishna.assistant.memory.MemoryStore
+import com.krishna.assistant.memory.NotesStore
+import com.krishna.assistant.reminders.ReminderScheduler
+import com.krishna.assistant.service.KrishnaAccessibilityService
+import com.krishna.assistant.update.UpdateChecker
 import com.krishna.assistant.security.KeyVault
 import com.krishna.assistant.tts.SpeakCallbacks
 import com.krishna.assistant.tts.TtsManager
@@ -33,7 +38,10 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private val router = AiRouter(vault)
     private val stt = SpeechRecognizerManager(app)
     private val memory = MemoryStore(app)
-    private val actions = ActionEngine(app, memory)
+    private val notes = NotesStore(app)
+    private val reminders = ReminderScheduler(app)
+    private val flags = AppFlags(app)
+    private val actions = ActionEngine(app, memory, notes, reminders, flags)
 
     // ---------- state ----------
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
@@ -72,6 +80,9 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private val _audit = MutableStateFlow<List<String>>(emptyList())
     val audit = _audit.asStateFlow()
 
+    private val _autoSend = MutableStateFlow(false)
+    val autoSend = _autoSend.asStateFlow()
+
     private var awaitCommand = false
     private var rateValue = 0
     private var restartJob: Job? = null
@@ -91,7 +102,9 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         }
         refreshKeys()
         refreshAudit()
+        _autoSend.value = flags.autoSendWhatsApp
         wireSpeech()
+        checkUpdates()
     }
 
     // ---------- keys / audit ----------
@@ -116,6 +129,25 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setRate(percent: Int) {
         viewModelScope.launch { prefs.setRate(percent) }
+    }
+
+    fun toggleAutoSend() {
+        val next = !_autoSend.value
+        _autoSend.value = next
+        flags.autoSendWhatsApp = next
+        _status.value = if (next) "WhatsApp auto-send ON" else "WhatsApp auto-send OFF"
+    }
+
+    private fun checkUpdates() {
+        if (!flags.updateCheck) return
+        viewModelScope.launch {
+            val info = UpdateChecker.checkForUpdate() ?: return@launch
+            _messages.value = _messages.value + ChatMessage(
+                "assistant",
+                "Naya update aa gaya hai Boss (${info.tag}). Yahan se download karo: ${info.url}"
+            )
+            _status.value = "Update available ${info.tag}"
+        }
     }
 
     // ---------- voice ----------
@@ -253,6 +285,12 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
         _messages.value = _messages.value + ChatMessage("user", userText)
 
+        // 0) Screen samajhna (AI ke saath)
+        if (isScreenSummary(userText)) {
+            summarizeScreen(userText)
+            return
+        }
+
         // 1) Local action engine — fast, offline, 0 token
         val outcome = try {
             actions.tryHandle(userText)
@@ -357,6 +395,58 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         stt.cancel()
         tts.release()
         super.onCleared()
+    }
+
+    private fun isScreenSummary(text: String): Boolean {
+        val t = text.lowercase()
+        if (!t.contains("screen")) return false
+        return t.contains("samjha") || t.contains("samjho") || t.contains("matlab") ||
+            t.contains("explain") || t.contains("kya ho raha") || t.contains("kya chal raha")
+    }
+
+    private fun summarizeScreen(userText: String) {
+        val lines = try {
+            KrishnaAccessibilityService.instance?.currentScreenText(20) ?: emptyList()
+        } catch (t: Throwable) {
+            emptyList()
+        }
+
+        if (lines.isEmpty()) {
+            val msg = "Boss, screen ka text nahi padh paya — accessibility ON hai na?"
+            _messages.value = _messages.value + ChatMessage("assistant", msg)
+            speak(msg)
+            return
+        }
+
+        if (!router.hasAnyKey) {
+            val msg = "Screen par likha hai: " + lines.take(6).joinToString(". ")
+            _messages.value = _messages.value + ChatMessage("assistant", msg)
+            speak(msg)
+            return
+        }
+
+        _thinking.value = true
+        _status.value = "Screen padh raha hoon…"
+        viewModelScope.launch {
+            val prompt = buildString {
+                append("User ki screen par ye text hai:\n")
+                lines.forEach { append("- ").append(it).append("\n") }
+                append("\nUser pucha: ").append(userText)
+                append("\nHindi me 2-3 line me batao screen par kya ho raha hai.")
+            }
+            val result = router.complete(KrishnaPersona.SYSTEM, emptyList(), prompt)
+            _thinking.value = false
+
+            if (result.ok && result.text != null) {
+                _provider.value = result.provider.orEmpty()
+                _messages.value = _messages.value + ChatMessage("assistant", result.text)
+                speak(result.text)
+            } else {
+                val msg = "Screen padh liya par AI se jawab nahi mila."
+                _messages.value = _messages.value + ChatMessage("assistant", msg)
+                speak(msg)
+            }
+        }
     }
 
     companion object {

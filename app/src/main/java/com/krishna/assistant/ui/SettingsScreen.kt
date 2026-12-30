@@ -66,10 +66,12 @@ fun SettingsScreen(
     status: String,
     keys: Map<String, String>,
     alwaysListening: Boolean,
+    autoSend: Boolean,
     onEngineChange: (EngineId) -> Unit,
     onRateChange: (Int) -> Unit,
     onSaveKey: (String, String) -> Unit,
     onToggleAlwaysListening: () -> Unit,
+    onToggleAutoSend: () -> Unit,
     onTestVoice: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -198,6 +200,36 @@ fun SettingsScreen(
                 color = TextSecondary,
                 fontSize = 10.sp
             )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // ---------- WHATSAPP ----------
+        GlassCard {
+            SectionLabel("WHATSAPP AUTO-SEND")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "Send button khud dabaye", color = TextPrimary, fontSize = 14.sp)
+                    Text(
+                        text = "Off rahe to message likha hua khulega, send aap dabao — zyada safe",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+                Switch(
+                    checked = autoSend,
+                    onCheckedChange = { onToggleAutoSend() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Cyan,
+                        checkedTrackColor = Cyan.copy(alpha = 0.3f),
+                        uncheckedThumbColor = TextSecondary,
+                        uncheckedTrackColor = BgCard
+                    )
+                )
+            }
         }
 
         Spacer(Modifier.height(14.dp))

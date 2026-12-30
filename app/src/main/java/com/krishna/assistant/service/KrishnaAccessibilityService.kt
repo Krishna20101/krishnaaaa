@@ -71,6 +71,14 @@ class KrishnaAccessibilityService : AccessibilityService() {
         return false
     }
 
+    /** WhatsApp ke send button jaisa element resource-id se dhoondhna. */
+    fun clickByViewId(viewIdPart: String): Boolean {
+        val root = rootOrNull() ?: return false
+        val node = findByIdPart(root, viewIdPart.lowercase()) ?: return false
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        return clickableTarget(node)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+    }
+
     fun typeIntoFocusedField(text: String): Boolean {
         val root = rootOrNull() ?: return false
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
@@ -109,6 +117,17 @@ class KrishnaAccessibilityService : AccessibilityService() {
             if (current.isClickable && current.isEnabled) return current
             current = current.parent
             hops++
+        }
+        return null
+    }
+
+    private fun findByIdPart(node: AccessibilityNodeInfo, part: String): AccessibilityNodeInfo? {
+        val id = node.viewIdResourceName?.lowercase().orEmpty()
+        if (id.contains(part) && node.isEnabled) return node
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findByIdPart(child, part)
+            if (found != null) return found
         }
         return null
     }

@@ -58,6 +58,7 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
     val keys by vm.keys.collectAsState()
     val alwaysListening by vm.alwaysListening.collectAsState()
     val audit by vm.audit.collectAsState()
+    val autoSend by vm.autoSend.collectAsState()
 
     var tab by remember { mutableIntStateOf(0) }
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -203,6 +204,7 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
                     status = status,
                     keys = keys,
                     alwaysListening = alwaysListening,
+                    autoSend = autoSend,
                     onEngineChange = { vm.setEngine(it) },
                     onRateChange = { vm.setRate(it) },
                     onSaveKey = { name, value -> vm.saveKey(name, value) },
@@ -210,6 +212,7 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
                         if (!alwaysListening) withMic { vm.toggleAlwaysListening() }
                         else vm.toggleAlwaysListening()
                     },
+                    onToggleAutoSend = { vm.toggleAutoSend() },
                     onTestVoice = { vm.speak(it) }
                 )
             }

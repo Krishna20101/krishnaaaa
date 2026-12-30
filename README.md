@@ -48,6 +48,22 @@
 | "Notification kya aaya" | WhatsApp/SMS/Telegram summary |
 | "Battery kitna hai / time kya hai" | Local answers |
 
+### ⏰ Reminders & notes
+| Command | Kaam |
+|---|---|
+| "10 minute baad paani peene ke liye yaad dilana" | Alarm + notification |
+| "reminders dikhao" / "reminder clear karo" | List / clear |
+| "note likho XYZ" / "notes dikhao" / "notes mitao" | Notes |
+| "briefing do" | Time + battery + reminders + notes + notifications |
+
+### 🧠 Screen samajhna (AI)
+- **"screen samjho"** / **"screen par kya ho raha hai"** → screen ka text padh ke AI se Hindi me explanation
+
+### 🔄 Extra
+- **WhatsApp auto-send** (Settings toggle) — send button khud dabata hai
+- **Update checker** — naya APK aane par app me hi batata hai
+- **Quick Settings tile** — notification shade se Krishna kholo
+
 ### 🛠️ Setup tab
 Ek jagah permissions: mic, contacts, notifications, **accessibility**, notification access, modify system settings, battery unrestricted — OPPO/ColorOS tips ke saath. Plus recent actions ka audit log.
 

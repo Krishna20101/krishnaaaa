@@ -3,9 +3,14 @@ package com.krishna.assistant.actions
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.Settings
+import com.krishna.assistant.data.AppFlags
 import com.krishna.assistant.memory.MemoryStore
+import com.krishna.assistant.memory.NotesStore
+import com.krishna.assistant.reminders.ReminderScheduler
 import com.krishna.assistant.permission.PermissionHelper
 import com.krishna.assistant.service.KrishnaAccessibilityService
 import com.krishna.assistant.service.KrishnaNotificationService
@@ -21,7 +26,10 @@ import java.util.Locale
  */
 class ActionEngine(
     private val context: Context,
-    private val memory: MemoryStore
+    private val memory: MemoryStore,
+    private val notes: NotesStore,
+    private val reminders: ReminderScheduler,
+    private val flags: AppFlags
 ) {
 
     data class Outcome(val speech: String, val success: Boolean = true)
@@ -58,6 +66,81 @@ class ActionEngine(
         if (t.hasAny("bhool jao", "sab bhool", "memory mitao", "forget all")) {
             memory.forgetAll()
             return Outcome("Theek hai Boss, sab bhool gaya.")
+        }
+
+        // ---------- Notes ----------
+        if (t.hasAny("note") && t.hasAny("clear", "mitao", "delete", "hatao")) {
+            notes.clear()
+            return Outcome("Saare notes mita diye.")
+        }
+
+        if (t.hasAny("note") && t.hasAny("likho", "add", "save", "rakho")) {
+            val content = stripWords(
+                original, "note", "notes", "likho", "likh", "add", "save", "rakho",
+                "karo", "kar", "please", "boss"
+            )
+            if (content.isBlank()) return Outcome("Kya note karna hai?")
+            notes.add(content)
+            return Outcome("Note kar liya: $content")
+        }
+
+        if (t.hasAny("note") && t.hasAny("dikhao", "batao", "sunao", "list", "kya hai")) {
+            val list = notes.list()
+            if (list.isEmpty()) return Outcome("Koi note nahi hai Boss.")
+            val clean = list.take(5).joinToString(". ") { line ->
+                line.substringAfter("] ", line)
+            }
+            return Outcome("Aapke notes: $clean")
+        }
+
+        // ---------- Reminders ----------
+        if (t.hasAny("reminder") && t.hasAny("clear", "mitao", "delete", "hatao", "cancel")) {
+            reminders.clearAll()
+            return Outcome("Saare reminder hata diye.")
+        }
+
+        if (t.hasAny("reminder") && t.hasAny("dikhao", "batao", "list", "kya hai")) {
+            return Outcome(reminders.prettyList())
+        }
+
+        if (t.hasAny("yaad dila", "yaad dilana", "remind", "reminder")) {
+            val delay = parseDelayMillis(t) ?: (10 * 60 * 1000L)
+            val message = original
+                .replace(
+                    Regex(
+                        """(\d+)\s*(second|sec|minute|min|mins|hour|hr|ghante|ghanta)""",
+                        RegexOption.IGNORE_CASE
+                    ),
+                    " "
+                )
+                .let {
+                    stripWords(
+                        it, "yaad", "dilana", "dila", "do", "remind", "reminder", "karo", "kar",
+                        "mujhe", "baad", "me", "ke", "liye", "please", "boss", "ek", "par", "ko"
+                    )
+                }
+                .ifBlank { "Krishna reminder" }
+
+            val reminder = reminders.schedule(message, delay)
+            val at = SimpleDateFormat("h:mm a", Locale.US).format(Date(reminder.atMillis))
+            memory.log("reminder @ $at: $message")
+            return Outcome("Theek hai Boss, $at par yaad dila dunga: $message")
+        }
+
+        // ---------- Briefing ----------
+        if (t.hasAny("briefing", "aaj ka update", "aaj kya hai", "report do", "summary do")) {
+            val time = SimpleDateFormat("h:mm a", Locale.US).format(Date())
+            val battery = DeviceControls.batteryPercent(context)
+            val notesCount = notes.count()
+            val notesPart = if (notesCount == 0) "koi note nahi" else "$notesCount note"
+            val notes2 = KrishnaNotificationService.snapshot().take(2).joinToString(". ") {
+                "${it.app} par ${it.title}"
+            }
+            val extra = if (notes2.isBlank()) "" else " Naye notifications: $notes2."
+            return Outcome(
+                "Boss, abhi $time hai. Battery $battery% hai. Notes me $notesPart hain. " +
+                    reminders.prettyList() + extra
+            )
         }
 
         // ---------- Torch ----------
@@ -343,7 +426,13 @@ class ActionEngine(
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
             memory.log("whatsapp -> $contact")
-            Outcome("$contact ka WhatsApp khol diya, message likha hua hai — bas send dabao.")
+
+            if (flags.autoSendWhatsApp) {
+                Handler(Looper.getMainLooper()).postDelayed({ autoClickSend() }, 3500)
+                Outcome("$contact ka WhatsApp khol ke message bhej raha hoon.")
+            } else {
+                Outcome("$contact ka WhatsApp khol diya, message likha hua hai — bas send dabao.")
+            }
         } catch (t: Throwable) {
             Outcome("WhatsApp khol nahi paya.", success = false)
         }
@@ -397,6 +486,30 @@ class ActionEngine(
         return out.replace(Regex("[,\\.!?।]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+    }
+
+
+    /** "10 minute baad" → millis */
+    private fun parseDelayMillis(text: String): Long? {
+        val unit = Regex("""(\d+)\s*(second|sec|minute|min|mins|hour|hr|ghante|ghanta)""", RegexOption.IGNORE_CASE)
+            .find(text) ?: return null
+        val amount = unit.groupValues.getOrNull(1)?.toLongOrNull() ?: return null
+        val kind = unit.groupValues.getOrNull(2)?.lowercase(Locale.ROOT).orEmpty()
+        return when {
+            kind.startsWith("sec") -> amount * 1000L
+            kind.startsWith("min") -> amount * 60_000L
+            else -> amount * 3_600_000L
+        }
+    }
+
+    /** WhatsApp ka send button — multi-strategy (id → text → hindi). */
+    private fun autoClickSend(): Boolean {
+        val service = KrishnaAccessibilityService.instance ?: return false
+        if (service.clickByViewId("send")) return true
+        if (service.clickByText("Send")) return true
+        if (service.clickByText("\u092d\u0947\u091c\u0947\u0902")) return true
+        if (service.clickByText("Send ")) return true
+        return false
     }
 
     private fun String.hasAny(vararg keys: String): Boolean =
