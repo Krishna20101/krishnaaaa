@@ -4,11 +4,13 @@ import android.app.Application
 import android.speech.SpeechRecognizer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.krishna.assistant.actions.ActionEngine
 import com.krishna.assistant.ai.AiRouter
 import com.krishna.assistant.ai.ChatMessage
 import com.krishna.assistant.ai.KrishnaPersona
 import com.krishna.assistant.data.EngineId
 import com.krishna.assistant.data.SettingsStore
+import com.krishna.assistant.memory.MemoryStore
 import com.krishna.assistant.security.KeyVault
 import com.krishna.assistant.tts.SpeakCallbacks
 import com.krishna.assistant.tts.TtsManager
@@ -20,8 +22,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Krishna ka dimaag — pura voice loop yahan chalta hai:
- *   mic → text → AI → reply → awaaz → phir se mic
+ * Krishna ka dimaag — pura loop yahan:
+ *   mic → text → (local action | AI) → reply → awaaz → phir mic
  */
 class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -30,8 +32,10 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private val tts = TtsManager(app)
     private val router = AiRouter(vault)
     private val stt = SpeechRecognizerManager(app)
+    private val memory = MemoryStore(app)
+    private val actions = ActionEngine(app, memory)
 
-    // ---------- UI state ----------
+    // ---------- state ----------
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages = _messages.asStateFlow()
 
@@ -65,6 +69,9 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private val _keys = MutableStateFlow<Map<String, String>>(emptyMap())
     val keys = _keys.asStateFlow()
 
+    private val _audit = MutableStateFlow<List<String>>(emptyList())
+    val audit = _audit.asStateFlow()
+
     private var awaitCommand = false
     private var rateValue = 0
     private var restartJob: Job? = null
@@ -83,13 +90,18 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshKeys()
+        refreshAudit()
         wireSpeech()
     }
 
-    // ---------- Keys ----------
+    // ---------- keys / audit ----------
 
     fun refreshKeys() {
         _keys.value = KeyVault.ALL.associateWith { vault.masked(it) }
+    }
+
+    fun refreshAudit() {
+        _audit.value = memory.audit()
     }
 
     fun saveKey(keyName: String, value: String) {
@@ -106,7 +118,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { prefs.setRate(percent) }
     }
 
-    // ---------- Voice loop ----------
+    // ---------- voice ----------
 
     private fun wireSpeech() {
         stt.onPartial = { text -> _partial.value = text }
@@ -147,7 +159,6 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Mic button (manual). */
     fun startListening() {
         restartJob?.cancel()
         awaitCommand = true
@@ -169,7 +180,6 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         if (_listening.value) stopListening() else startListening()
     }
 
-    /** Always-listening mode: "Krishna" bolne par hi command maanta hai. */
     fun toggleAlwaysListening() {
         val next = !_alwaysListening.value
         _alwaysListening.value = next
@@ -211,7 +221,6 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         val hasWake = WAKE_WORDS.any { text.contains(it, ignoreCase = true) }
 
         if (!awaitCommand && !hasWake) {
-            // always-listening me bina wake word ke kuch nahi karna
             restartIfAlwaysListening()
             return
         }
@@ -219,16 +228,13 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         val command = stripWake(text)
 
         if (command.isBlank()) {
-            // sirf "Krishna" bola → ack do, phir command ka wait
             awaitCommand = true
-            viewModelScope.launch {
-                speak("Haan Boss?")
-            }
+            speak("Haan Boss?")
             return
         }
 
         awaitCommand = false
-        send(command)
+        submit(command)
     }
 
     private fun stripWake(text: String): String {
@@ -237,20 +243,37 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         return out.replace(Regex("\\s+"), " ").trim().trim(',', '.', '-', '!', '?')
     }
 
-    // ---------- Chat ----------
+    // ---------- main entry ----------
 
-    fun send(text: String) {
-        val userText = text.trim()
+    fun send(text: String) = submit(text)
+
+    fun submit(raw: String) {
+        val userText = raw.trim()
         if (userText.isEmpty()) return
 
         _messages.value = _messages.value + ChatMessage("user", userText)
+
+        // 1) Local action engine — fast, offline, 0 token
+        val outcome = try {
+            actions.tryHandle(userText)
+        } catch (t: Throwable) {
+            null
+        }
+
+        if (outcome != null) {
+            _messages.value = _messages.value + ChatMessage("assistant", outcome.speech)
+            _status.value = if (outcome.success) "Ho gaya ✅" else "Nahi ho paya"
+            refreshAudit()
+            speak(outcome.speech)
+            return
+        }
+
+        // 2) AI se baat
         if (!router.hasAnyKey) {
-            _messages.value = _messages.value + ChatMessage(
-                "assistant",
-                "Boss, pehle Settings → AI Keys me Gemini ya Mercury ki key daalo."
-            )
+            val msg = "Boss, ye command samajh nahi aaya aur AI key bhi nahi hai. Settings → AI Keys me Gemini ki key daalo."
+            _messages.value = _messages.value + ChatMessage("assistant", msg)
             _status.value = "AI key missing"
-            speak("Boss, pehle settings me AI key daalo.")
+            speak(msg)
             return
         }
 
@@ -259,7 +282,14 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
         viewModelScope.launch {
             val history = _messages.value.dropLast(1)
-            val result = router.complete(KrishnaPersona.SYSTEM, history, userText)
+            val facts = memory.factsForPrompt()
+            val system = if (facts.isBlank()) {
+                KrishnaPersona.SYSTEM
+            } else {
+                KrishnaPersona.SYSTEM + "\n\nUSER KE BAARE ME YAAD:\n" + facts
+            }
+
+            val result = router.complete(system, history, userText)
             _thinking.value = false
 
             if (result.ok && result.text != null) {
@@ -274,6 +304,8 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // ---------- speech out ----------
 
     fun speak(text: String) {
         viewModelScope.launch { speakInternal(text) }

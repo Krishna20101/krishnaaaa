@@ -28,6 +28,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.BatteryFull
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
@@ -57,16 +61,16 @@ import com.krishna.assistant.ui.theme.Violet
 private data class QuickAction(
     val title: String,
     val icon: ImageVector,
-    val soon: Boolean = true
+    val command: String
 )
 
 private val quickActions = listOf(
-    QuickAction("Torch", Icons.Rounded.FlashlightOn),
-    QuickAction("Call", Icons.Rounded.Call),
-    QuickAction("WhatsApp", Icons.Rounded.Chat),
-    QuickAction("Screen", Icons.Rounded.PhoneAndroid),
-    QuickAction("Alerts", Icons.Rounded.Notifications),
-    QuickAction("Stats", Icons.Rounded.Insights)
+    QuickAction("Torch", Icons.Rounded.FlashlightOn, "torch on"),
+    QuickAction("Camera", Icons.Rounded.PhotoCamera, "camera khol"),
+    QuickAction("Alarm", Icons.Rounded.Alarm, "alarm lagao"),
+    QuickAction("Home", Icons.Rounded.Home, "home screen par jao"),
+    QuickAction("Alerts", Icons.Rounded.Notifications, "notification kya aaya"),
+    QuickAction("Battery", Icons.Rounded.BatteryFull, "battery kitna hai")
 )
 
 @Composable
@@ -184,7 +188,7 @@ fun HomeScreen(
                         QuickCard(
                             action = action,
                             modifier = Modifier.weight(1f),
-                            onClick = { onQuickAction(action.title) }
+                            onClick = { onQuickAction(action.command) }
                         )
                     }
                 }
@@ -295,14 +299,11 @@ private fun QuickCard(action: QuickAction, modifier: Modifier = Modifier, onClic
         Icon(
             imageVector = action.icon,
             contentDescription = action.title,
-            tint = if (action.soon) TextSecondary else Cyan,
+            tint = Cyan,
             modifier = Modifier.size(24.dp)
         )
         Spacer(Modifier.height(8.dp))
         Text(text = action.title, color = TextPrimary, fontSize = 12.sp)
-        if (action.soon) {
-            Text(text = "Phase 2", color = TextSecondary, fontSize = 9.sp)
-        }
     }
 }
 

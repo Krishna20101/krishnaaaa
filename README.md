@@ -1,80 +1,80 @@
 # 🔵 KRISHNA — Personal AI Voice Assistant
 
 > **Tumhara phone. Tumhari awaaz.**
-> Ek personal Android assistant — Kotlin + Jetpack Compose, GitHub Actions se APK build.
+> Kotlin + Jetpack Compose · GitHub Actions se APK · koi server nahi.
 
 ---
 
-## ⬇️ APK install (phone par)
+## ⬇️ APK install
 
-1. Ye link kholo: **https://github.com/Krishna20101/krishnaaaa/releases/latest**
-2. `Krishna-v0.X.apk` download karo
-3. Phone me kholein → "Install unknown apps" allow karo → **Install**
-4. App khulne par **Settings → Voice test** se awaaz check karo
+**https://github.com/Krishna20101/krishnaaaa/releases/latest**
+
+`Krishna-vX.apk` download → tap → "Install unknown apps" allow → Install
 
 ---
 
-## ✨ Abhi kya kaam karta hai (Phase 0)
+## ✅ Abhi kya kaam karta hai
 
-| Feature | Status |
+### 🎙️ Voice
+- Hinglish speech-to-text (hi-IN), live transcription
+- Mic tap-to-talk + **wake word "Krishna"** (beta)
+- Auto loop: bol → samajh → jawab → awaaz
+
+### 🗣️ Awaaz (TTS)
+- **Edge neural** — Male `Madhur` *(default)* / Female `Swara` — free, koi key nahi
+- **Phone TTS** — offline fallback, auto switch
+- Speed control (−40%…+40%)
+
+### 🧠 Dimaag
+- Router: **Mercury → Gemini → Groq → OpenAI** (jo key hai wahi, fail ho to agla)
+- Keys **Android Keystore** me encrypted (APK me 0 key)
+- Memory: "yaad rakho …" + "kya yaad hai" + "bhool jao"
+- Hinglish persona, chhote spoken answers
+
+### 📱 Phone control (accessibility)
+| Command | Kaam |
 |---|---|
-| HUD home screen (animated orb, glass cards) | ✅ |
-| Settings — voice engine picker | ✅ |
-| **Edge neural Hindi voice** — Male (Madhur) *default* / Female (Swara) | ✅ |
-| **Phone TTS** — offline fallback (auto switch agar internet na ho) | ✅ |
-| Speech speed control (−40% … +40%) | ✅ |
-| Voice test (type karke suno) | ✅ |
-| **GitHub Actions** — har push par APK + Release | ✅ |
-| Wake word, mic, AI brain, phone control | 🔜 Phase 1-3 |
+| "YouTube khol" / "insta chala" | App open (fuzzy naam matching) |
+| "Torch on / band" | Flashlight |
+| "Volume badha / kam / mute" | Volume |
+| "Brightness kam karo" | Screen brightness (permission ke saath) |
+| "Call karo Rahul ko" | Contacts → dialer |
+| "WhatsApp par Rahul ko message bhejo ki …" | wa.me link — text prefilled |
+| "7 baje ka alarm lagao" | Alarm set |
+| "Screenshot le" / "Lock kar" | Accessibility global actions |
+| "Home jao / peeche jao / recent apps" | Navigation |
+| "X dabao" / "Y likho" | Click / type on screen |
+| "Screen par kya likha hai" | Screen read |
+| "Notification kya aaya" | WhatsApp/SMS/Telegram summary |
+| "Battery kitna hai / time kya hai" | Local answers |
+
+### 🛠️ Setup tab
+Ek jagah permissions: mic, contacts, notifications, **accessibility**, notification access, modify system settings, battery unrestricted — OPPO/ColorOS tips ke saath. Plus recent actions ka audit log.
 
 ---
 
-## 🗣️ Voice engines
+## 🔜 Aage
 
-| Engine | Type | Internet | Key |
-|---|---|---|---|
-| **Male · Madhur** (`hi-IN-MadhurNeural`) | Edge neural | Haan | ❌ |
-| **Female · Swara** (`hi-IN-SwaraNeural`) | Edge neural | Haan | ❌ |
-| **Phone TTS** | Android built-in | Nahi | ❌ |
-| **Piper male/female** | On-device neural | Nahi | ❌ (Phase 2) |
+Phase 4-7: Vosk offline wake word, routines/automation, vision (screenshot → AI), downloads, widgets, offline mode, backup.
 
-Default = **Male**. Settings me jo tick karoge wahi chalega.
-Edge fail ho jaye to app **khud** phone TTS par chala jata hai — kabhi chup nahi baithta.
+Pura plan: [`KRISHNA_SPEC_v2.md`](KRISHNA_SPEC_v2.md)
 
 ---
 
-## 🏗️ Tech stack
+## 🏗️ Build
 
-- **Kotlin 2.0.21** + **Jetpack Compose** (Material 3)
-- AGP 8.7.2 · Gradle 8.9 · JDK 17 · minSdk 26 / targetSdk 35
-- OkHttp (Edge TTS WebSocket) · DataStore · Coroutines
-- Build: **GitHub Actions → APK → GitHub Release**
-
----
-
-## 🔨 Build (CI)
-
-Har push par `.github/workflows/build.yml` chalta hai:
 ```
-assembleDebug → Krishna-v0.<run>.apk → GitHub Release
+push → GitHub Actions → assembleDebug → GitHub Release (APK)
 ```
+Local: `gradle assembleDebug`
 
-Local build (Android Studio me repo kholo — wrapper auto-generate ho jayega):
-```bash
-gradle assembleDebug
-# app/build/outputs/apk/debug/app-debug.apk
-```
+Stack: Kotlin 2.0.21 · Compose Material3 · AGP 8.7.2 · Gradle 8.9 · JDK 17 · minSdk 26 / targetSdk 35
 
 ---
 
-## 🔐 Security rules
+## 🔐 Security
 
-- **API keys kabhi code me nahi** — Settings screen se paste hongi (`EncryptedSharedPreferences`)
-- **Firebase service account JSON APK me nahi** — Auth + rules ya local-first
+- API keys sirf Settings me, `AndroidKeyStore` + AES-GCM se encrypted
+- Firebase / service account JSON kabhi APK me nahi
+- Sab data phone me (local-first), koi cloud sync nahi
 - `.env`, `*.keystore`, `google-services.json` git-ignored
-
----
-
-## 📄 Docs
-
-- [`KRISHNA_SPEC_v2.md`](KRISHNA_SPEC_v2.md) — pura spec, phases, security analysis

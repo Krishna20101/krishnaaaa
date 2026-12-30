@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
@@ -19,6 +20,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -29,8 +31,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.krishna.assistant.KrishnaViewModel
+import com.krishna.assistant.permission.PermissionHelper
 import com.krishna.assistant.ui.theme.Bg
 import com.krishna.assistant.ui.theme.BgElevated
 import com.krishna.assistant.ui.theme.Cyan
@@ -51,9 +57,33 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
     val rate by vm.rate.collectAsState()
     val keys by vm.keys.collectAsState()
     val alwaysListening by vm.alwaysListening.collectAsState()
+    val audit by vm.audit.collectAsState()
 
     var tab by remember { mutableIntStateOf(0) }
+    var refreshTick by remember { mutableIntStateOf(0) }
     var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    // Settings se wapas aane par permission status refresh ho jaye
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val setupState = remember(refreshTick, tab) {
+        SetupState(
+            mic = PermissionHelper.hasMic(context),
+            contacts = PermissionHelper.hasContacts(context),
+            notifications = PermissionHelper.hasNotifications(context),
+            accessibility = PermissionHelper.isAccessibilityOn(context),
+            notificationAccess = PermissionHelper.isNotificationAccessOn(context),
+            writeSettings = PermissionHelper.canWriteSettings(context),
+            battery = PermissionHelper.isBatteryUnrestricted(context)
+        )
+    }
 
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -65,7 +95,16 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
                 .show()
         }
         pendingMicAction = null
+        refreshTick++
     }
+
+    val contactsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { refreshTick++ }
+
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { refreshTick++ }
 
     fun withMic(action: () -> Unit) {
         val granted = ContextCompat.checkSelfPermission(
@@ -100,7 +139,14 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
                 )
                 NavigationBarItem(
                     selected = tab == 2,
-                    onClick = { tab = 2 },
+                    onClick = { tab = 2; refreshTick++ },
+                    icon = { Icon(Icons.Rounded.Build, contentDescription = "Setup") },
+                    label = { Text("Setup") },
+                    colors = navColors()
+                )
+                NavigationBarItem(
+                    selected = tab == 3,
+                    onClick = { tab = 3 },
                     icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings") },
                     label = { Text("Settings") },
                     colors = navColors()
@@ -120,13 +166,7 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
                             if (listening) vm.stopListening() else vm.startListening()
                         }
                     },
-                    onQuickAction = { name ->
-                        Toast.makeText(
-                            context,
-                            "$name — Phase 2 me active hoga",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    onQuickAction = { command -> vm.submit(command) }
                 )
 
                 1 -> ChatScreen(
@@ -136,9 +176,25 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
                     listening = listening,
                     status = status,
                     providerLabel = provider,
-                    onSend = { vm.send(it) },
+                    onSend = { vm.submit(it) },
                     onMic = { withMic { vm.startListening() } },
                     onStop = { vm.stopListening() }
+                )
+
+                2 -> SetupScreen(
+                    state = setupState,
+                    audit = audit,
+                    onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                    onRequestContacts = { contactsLauncher.launch(Manifest.permission.READ_CONTACTS) },
+                    onRequestNotifications = {
+                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    },
+                    onOpenAccessibility = { PermissionHelper.openAccessibilitySettings(context) },
+                    onOpenNotificationAccess = {
+                        PermissionHelper.openNotificationAccessSettings(context)
+                    },
+                    onOpenWriteSettings = { PermissionHelper.openWriteSettings(context) },
+                    onOpenBattery = { PermissionHelper.openBatterySettings(context) }
                 )
 
                 else -> SettingsScreen(
