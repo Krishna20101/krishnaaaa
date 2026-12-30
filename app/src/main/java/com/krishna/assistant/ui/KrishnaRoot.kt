@@ -1,6 +1,7 @@
 package com.krishna.assistant.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,6 +22,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,7 +37,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.krishna.assistant.KrishnaApp
 import com.krishna.assistant.KrishnaViewModel
+import com.krishna.assistant.backup.BackupManager
 import com.krishna.assistant.permission.PermissionHelper
 import com.krishna.assistant.ui.theme.Bg
 import com.krishna.assistant.ui.theme.BgElevated
@@ -117,6 +121,37 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
         } else {
             pendingMicAction = action
             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val ok = try {
+                val json = context.contentResolver.openInputStream(uri)
+                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                BackupManager.import(context, json)
+            } catch (t: Throwable) {
+                false
+            }
+            Toast.makeText(
+                context,
+                if (ok) "Backup restore ho gaya" else "Backup file padh nahi paya",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    // Share kiya text → padh ke sunao · widget "Talk" → mic on
+    LaunchedEffect(Unit) {
+        KrishnaApp.pendingText?.let { text ->
+            KrishnaApp.pendingText = null
+            vm.readAloud(text)
+        }
+        if (KrishnaApp.pendingListen) {
+            KrishnaApp.pendingListen = false
+            withMic { vm.startListening() }
         }
     }
 
@@ -213,6 +248,22 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
                         else vm.toggleAlwaysListening()
                     },
                     onToggleAutoSend = { vm.toggleAutoSend() },
+                    onExportBackup = {
+                        val json = BackupManager.export(context)
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Krishna backup")
+                            putExtra(Intent.EXTRA_TEXT, json)
+                        }
+                        context.startActivity(
+                            Intent.createChooser(send, "Backup save karo").addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK
+                            )
+                        )
+                    },
+                    onImportBackup = {
+                        backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
                     onTestVoice = { vm.speak(it) }
                 )
             }

@@ -72,6 +72,8 @@ fun SettingsScreen(
     onSaveKey: (String, String) -> Unit,
     onToggleAlwaysListening: () -> Unit,
     onToggleAutoSend: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
     onTestVoice: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -317,6 +319,43 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(8.dp))
             Text(text = status, color = TextSecondary, fontSize = 11.sp)
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // ---------- BACKUP ----------
+        GlassCard {
+            SectionLabel("BACKUP")
+            Text(
+                text = "Memory, notes aur reminders ka backup — share karke save karo.",
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onExportBackup,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Cyan.copy(alpha = 0.16f),
+                        contentColor = Cyan
+                    )
+                ) {
+                    Text("Export", fontSize = 12.sp)
+                }
+                Button(
+                    onClick = onImportBackup,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Cyan.copy(alpha = 0.08f),
+                        contentColor = Cyan
+                    )
+                ) {
+                    Text("Restore", fontSize = 12.sp)
+                }
+            }
         }
 
         Spacer(Modifier.height(14.dp))

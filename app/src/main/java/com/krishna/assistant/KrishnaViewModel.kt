@@ -15,6 +15,7 @@ import com.krishna.assistant.memory.MemoryStore
 import com.krishna.assistant.memory.NotesStore
 import com.krishna.assistant.reminders.ReminderScheduler
 import com.krishna.assistant.service.KrishnaAccessibilityService
+import com.krishna.assistant.service.KrishnaStatusService
 import com.krishna.assistant.update.UpdateChecker
 import com.krishna.assistant.security.KeyVault
 import com.krishna.assistant.tts.SpeakCallbacks
@@ -217,10 +218,12 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         _alwaysListening.value = next
         if (next) {
             awaitCommand = false
+            KrishnaStatusService.start(getApplication())
             startAlwaysListeningLoop()
         } else {
             restartJob?.cancel()
             stt.cancel()
+            KrishnaStatusService.stop(getApplication())
             _listening.value = false
             _status.value = "Ready hoon, Boss."
         }
@@ -383,6 +386,14 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         _thinking.value = false
         _partial.value = ""
         _status.value = "Ruk gaya"
+    }
+
+    /** Kisi app se share kiya text — seedha padh ke sunao. */
+    fun readAloud(text: String) {
+        if (text.isBlank()) return
+        _messages.value = _messages.value + ChatMessage("user", "(shared) " + text.take(160))
+        _messages.value = _messages.value + ChatMessage("assistant", "Padh raha hoon…")
+        speak(text.take(1200))
     }
 
     fun clearChat() {
