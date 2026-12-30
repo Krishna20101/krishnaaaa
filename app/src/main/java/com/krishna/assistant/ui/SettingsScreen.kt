@@ -72,12 +72,14 @@ fun SettingsScreen(
     adaptionModel: String,
     alwaysListening: Boolean,
     autoSend: Boolean,
+    bubbleOn: Boolean,
     onEngineChange: (EngineId) -> Unit,
     onRateChange: (Int) -> Unit,
     onSaveKey: (String, String) -> Unit,
     onAdaptionModelChange: (String) -> Unit,
     onToggleAlwaysListening: () -> Unit,
     onToggleAutoSend: () -> Unit,
+    onToggleBubble: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onTestVoice: (String) -> Unit,
@@ -255,6 +257,33 @@ fun SettingsScreen(
                 color = TextSecondary,
                 fontSize = 10.sp
             )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // ---------- FLOATING BUBBLE ----------
+        GlassCard {
+            SectionLabel("FLOATING BUBBLE")
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Status bubble on screen", color = TextPrimary, fontSize = 14.sp)
+                    Text(
+                        "Cyan = idle · Green = listening · Violet = thinking · Orange = speaking",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+                Switch(
+                    checked = bubbleOn,
+                    onCheckedChange = { onToggleBubble() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Cyan,
+                        checkedTrackColor = Cyan.copy(alpha = 0.3f),
+                        uncheckedThumbColor = TextSecondary,
+                        uncheckedTrackColor = BgCard
+                    )
+                )
+            }
         }
 
         Spacer(Modifier.height(14.dp))

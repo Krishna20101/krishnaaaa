@@ -104,6 +104,8 @@ object AppRegistry {
                 label.contains(query) -> 65
                 pkg.contains(expanded) -> 45
                 pkg.contains(query) -> 40
+                skeleton(label) == skeleton(expanded) -> 55
+                skeleton(label).startsWith(skeleton(expanded)) -> 30
                 else -> 0
             }
             if (score > 0) pair to score else null
@@ -111,6 +113,11 @@ object AppRegistry {
 
         return scored.firstOrNull()?.first
     }
+
+    /** Vowels hata ke consonant skeleton — "yootyooba" vs "youtube" match ho jaye. */
+    private fun skeleton(text: String): String = text
+        .replace(Regex("[^a-z0-9]"), "")
+        .replace(Regex("[aeiou]"), "")
 
     private fun normalize(raw: String): String {
         var text = raw.lowercase(Locale.ROOT)

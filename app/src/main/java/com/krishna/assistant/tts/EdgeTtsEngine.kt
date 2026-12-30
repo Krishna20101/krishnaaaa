@@ -51,6 +51,13 @@ class EdgeTtsEngine(private val context: Context) : TtsEngine {
             }
             val voice = opts.voice ?: VOICE_MALE
 
+            // 1) Cache hit? → internet ke bina turant bolo
+            val cached = cacheFile(text, voice, opts.ratePercent)
+            if (cached.exists() && cached.length() > 1000) {
+                playFile(cached, cb, deleteAfter = false)
+                return@withContext
+            }
+
             val audio: ByteArray? = try {
                 withTimeoutOrNull(16_000L) { fetchAudio(text, voice, opts.ratePercent) }
             } catch (t: Throwable) {
@@ -62,10 +69,12 @@ class EdgeTtsEngine(private val context: Context) : TtsEngine {
                 return@withContext
             }
 
-            val file = File(context.cacheDir, "krishna_${System.currentTimeMillis()}.mp3")
+            val file = cacheFile(text, voice, opts.ratePercent)
             try {
+                file.parentFile?.mkdirs()
                 file.writeBytes(audio)
-                playFile(file, cb)
+                trimCache()
+                playFile(file, cb, deleteAfter = false)
             } catch (t: Throwable) {
                 cb.onError(t.message ?: "Audio save/play fail")
             }
@@ -203,9 +212,28 @@ class EdgeTtsEngine(private val context: Context) : TtsEngine {
             .apply { timeZone = TimeZone.getTimeZone("UTC") }
             .format(Date())
 
+    // ---------- Cache ----------
+
+    /** Ek hi line dobara boli jaye to download nahi — file se chalti hai. */
+    private fun cacheFile(text: String, voice: String, rate: Int): File {
+        val key = "${voice}_${rate}_${text}".hashCode().toString() + "_" +
+            text.length + "_" + (text.hashCode() and 0xffff)
+        return File(File(context.filesDir, "tts_cache"), "tts_$key.mp3")
+    }
+
+    private fun trimCache() {
+        runCatching {
+            val dir = File(context.filesDir, "tts_cache")
+            val files = dir.listFiles()?.sortedBy { it.lastModified() } ?: return
+            if (files.size > MAX_CACHE_FILES) {
+                files.take(files.size - MAX_CACHE_FILES).forEach { it.delete() }
+            }
+        }
+    }
+
     // ---------- Playback ----------
 
-    private fun playFile(file: File, cb: SpeakCallbacks) {
+    private fun playFile(file: File, cb: SpeakCallbacks, deleteAfter: Boolean = true) {
         runCatching { player?.release() }
         val mp = MediaPlayer()
         player = mp
@@ -215,11 +243,11 @@ class EdgeTtsEngine(private val context: Context) : TtsEngine {
         }
         mp.setOnCompletionListener {
             cb.onDone()
-            runCatching { file.delete() }
+            if (deleteAfter) runCatching { file.delete() }
         }
         mp.setOnErrorListener { _, _, _ ->
-            cb.onError("Audio play nahi hua")
-            runCatching { file.delete() }
+            cb.onError("Audio playback failed")
+            if (deleteAfter) runCatching { file.delete() }
             true
         }
         try {
@@ -252,5 +280,6 @@ class EdgeTtsEngine(private val context: Context) : TtsEngine {
         private const val TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
         private const val CHROMIUM_VERSION = "130.0.2849.68"
         private const val WINDOWS_EPOCH_OFFSET_SEC = 11_644_473_600L
+        private const val MAX_CACHE_FILES = 250
     }
 }

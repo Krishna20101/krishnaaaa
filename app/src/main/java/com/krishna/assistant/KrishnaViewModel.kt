@@ -16,7 +16,9 @@ import com.krishna.assistant.memory.MemoryStore
 import com.krishna.assistant.memory.NotesStore
 import com.krishna.assistant.reminders.ReminderScheduler
 import com.krishna.assistant.service.KrishnaAccessibilityService
+import com.krishna.assistant.service.KrishnaBubbleService
 import com.krishna.assistant.service.KrishnaStatusService
+import com.krishna.assistant.util.Translit
 import com.krishna.assistant.update.UpdateChecker
 import com.krishna.assistant.security.KeyVault
 import com.krishna.assistant.tts.SpeakCallbacks
@@ -25,6 +27,7 @@ import com.krishna.assistant.voice.SpeechRecognizerManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -51,7 +54,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages = _messages.asStateFlow()
 
-    private val _status = MutableStateFlow("Ready hoon, Boss.")
+    private val _status = MutableStateFlow("Ready")
     val status = _status.asStateFlow()
 
     private val _listening = MutableStateFlow(false)
@@ -87,6 +90,9 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private val _autoSend = MutableStateFlow(false)
     val autoSend = _autoSend.asStateFlow()
 
+    private val _bubbleOn = MutableStateFlow(false)
+    val bubbleOn = _bubbleOn.asStateFlow()
+
     private val _adaptionModel = MutableStateFlow(com.krishna.assistant.ai.AdaptionProvider.DEFAULT_MODEL)
     val adaptionModel = _adaptionModel.asStateFlow()
 
@@ -116,8 +122,13 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         refreshKeys()
         refreshAudit()
         _autoSend.value = flags.autoSendWhatsApp
+        _bubbleOn.value = flags.bubble
+        syncBubble()
         wireSpeech()
         checkUpdates()
+        viewModelScope.launch {
+            combine(_listening, _thinking, _speaking) { _, _, _ -> Unit }.collect { syncBubble() }
+        }
     }
 
     // ---------- keys / audit ----------
@@ -133,7 +144,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     fun saveKey(keyName: String, value: String) {
         vault.put(keyName, value)
         refreshKeys()
-        _status.value = if (value.isBlank()) "Key hata di" else "Key save ho gayi 🔒"
+        _status.value = if (value.isBlank()) "Key removed" else "Key saved"
     }
 
     fun setEngine(id: EngineId) {
@@ -142,6 +153,38 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setRate(percent: Int) {
         viewModelScope.launch { prefs.setRate(percent) }
+    }
+
+    /** Bubble ka rang: listening / thinking / speaking / idle */
+    private fun syncBubble() {
+        if (!flags.bubble) return
+        val state = when {
+            _speaking.value -> KrishnaBubbleService.STATE_SPEAKING
+            _thinking.value -> KrishnaBubbleService.STATE_THINKING
+            _listening.value -> KrishnaBubbleService.STATE_LISTENING
+            else -> KrishnaBubbleService.STATE_IDLE
+        }
+        KrishnaBubbleService.setState(getApplication(), state)
+    }
+
+    fun toggleBubble() {
+        val next = !_bubbleOn.value
+        _bubbleOn.value = next
+        flags.bubble = next
+
+        if (next) {
+            if (KrishnaBubbleService.canDraw(getApplication())) {
+                KrishnaBubbleService.show(getApplication())
+                _status.value = "Floating bubble ON"
+            } else {
+                _status.value = "Allow 'Display over other apps' first"
+                _bubbleOn.value = false
+                flags.bubble = false
+            }
+        } else {
+            KrishnaBubbleService.hide(getApplication())
+            _status.value = "Floating bubble OFF"
+        }
     }
 
     fun setAdaptionModel(model: String) {
@@ -187,21 +230,21 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
             when (code) {
                 SpeechRecognizer.ERROR_NO_MATCH,
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                    _status.value = "Kuch sunai nahi diya"
+                    _status.value = "I did not catch that"
                     restartIfAlwaysListening()
                 }
 
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                    _status.value = "Mic permission chahiye"
+                    _status.value = "Microphone permission needed"
 
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
-                    _status.value = "Mic busy — dobara try karo"
+                    _status.value = "Mic busy — try again"
                     restartIfAlwaysListening(800)
                 }
 
                 SpeechRecognizer.ERROR_NETWORK,
                 SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                    _status.value = "Internet chahiye (speech ke liye)"
+                    _status.value = "Internet needed for speech"
 
                 else -> {
                     _status.value = "Mic error ($code)"
@@ -216,7 +259,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         awaitCommand = true
         _partial.value = ""
         _listening.value = true
-        _status.value = "Sun raha hoon…"
+        _status.value = "Listening…"
         stt.start()
     }
 
@@ -225,7 +268,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         _listening.value = false
         _partial.value = ""
         awaitCommand = false
-        _status.value = "Ready hoon, Boss."
+        _status.value = "Ready"
     }
 
     fun toggleMic() {
@@ -244,7 +287,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
             stt.cancel()
             KrishnaStatusService.stop(getApplication())
             _listening.value = false
-            _status.value = "Ready hoon, Boss."
+            _status.value = "Ready"
         }
     }
 
@@ -252,7 +295,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         if (!_alwaysListening.value || _speaking.value || _thinking.value) return
         awaitCommand = false
         _listening.value = true
-        _status.value = "Sun raha hoon… \"Krishna\" bolo"
+        _status.value = "Listening… say \"Krishna\""
         stt.start()
     }
 
@@ -302,7 +345,8 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     fun send(text: String) = submit(text)
 
     fun submit(raw: String) {
-        val userText = raw.trim()
+        // Devanagari → Hinglish (Latin), warna app/search match hi nahi karta
+        val userText = Translit.toLatin(raw.trim())
         if (userText.isEmpty()) return
 
         _messages.value = _messages.value + ChatMessage("user", userText)
@@ -317,17 +361,17 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         if (router.hasAnyKey) {
             viewModelScope.launch {
                 _thinking.value = true
-                _status.value = "Samajh raha hoon…"
+                _status.value = "Thinking…"
 
                 val plan = try {
-                    planner.plan(userText)
+                    planner.plan(userText, _messages.value.dropLast(1))
                 } catch (t: Throwable) {
                     null
                 }
                 _thinking.value = false
 
                 if (plan != null && plan.isNotEmpty() && plan.none { it.action == "chat" }) {
-                    _status.value = "Kaam kar raha hoon…"
+                    _status.value = "Working…"
                     val result = try {
                         actions.runPlan(plan)
                     } catch (t: Throwable) {
@@ -335,7 +379,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (result != null && result.speech.isNotBlank()) {
                         _messages.value = _messages.value + ChatMessage("assistant", result.speech)
-                        _status.value = if (result.success) "Ho gaya ✅" else "Nahi ho paya"
+                        _status.value = if (result.success) "Done ✅" else "Failed"
                         refreshAudit()
                         speak(result.speech)
                         return@launch
@@ -360,7 +404,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
         if (outcome != null) {
             _messages.value = _messages.value + ChatMessage("assistant", outcome.speech)
-            _status.value = if (outcome.success) "Ho gaya ✅" else "Nahi ho paya"
+            _status.value = if (outcome.success) "Done ✅" else "Failed"
             refreshAudit()
             speak(outcome.speech)
             return
@@ -375,7 +419,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         _thinking.value = true
-        _status.value = "Soch raha hoon…"
+        _status.value = "Thinking…"
 
         viewModelScope.launch {
             val history = _messages.value.dropLast(1)
@@ -411,7 +455,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun speakInternal(text: String) {
         if (text.isBlank()) return
         _speaking.value = true
-        _status.value = "Bol raha hoon…"
+        _status.value = "Speaking…"
 
         tts.speak(
             text = text,
@@ -420,7 +464,7 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
                 onStart = { _speaking.value = true },
                 onDone = {
                     _speaking.value = false
-                    _status.value = "Ready hoon, Boss."
+                    _status.value = "Ready"
                     restartIfAlwaysListening(400)
                 },
                 onError = { err ->

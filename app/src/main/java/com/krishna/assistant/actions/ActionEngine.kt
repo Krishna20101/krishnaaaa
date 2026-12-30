@@ -432,7 +432,7 @@ class ActionEngine(
 
             "call" -> callTarget(step.arg("target"))
 
-            "whatsapp" -> whatsappTo(step.arg("to"), step.arg("message"))
+            "whatsapp" -> whatsappFlowSend(step.arg("to"), step.arg("message"))
 
             "alarm" -> setAlarm(step.arg("time"))
 
@@ -546,16 +546,47 @@ class ActionEngine(
         )
     }
 
-    private fun openAppByName(rawName: String): Outcome {
+    private suspend fun openAppByName(rawName: String): Outcome {
         val query = cleanAppQuery(rawName)
-        if (query.isBlank()) return Outcome("Kaunsa app kholu?", false)
+        if (query.isBlank()) return Outcome("Which app should I open?", false)
 
         val found = AppRegistry.openByQuery(context, query)
-            ?: return Outcome("'$query' naam ka app nahi mila Boss.", false)
+            ?: return Outcome("No app found named '$query'.", false)
 
-        val opened = AppRegistry.launch(context, found.second)
+        val launched = AppRegistry.launch(context, found.second)
+        if (!launched) return Outcome("${found.first} did not open.", false)
+
         memory.log("open ${found.first}")
-        return Outcome(if (opened) "${found.first} khol diya." else "${found.first} khul nahi paya.", opened)
+
+        // ---- Verify: screen par wahi app aaya? ----
+        delay(1200)
+        val service = KrishnaAccessibilityService.instance
+        val front = service?.currentPackage()
+
+        val verified = when {
+            service == null -> true                    // accessibility off — verify nahi kar sakte
+            front == null -> true
+            front == found.second -> true
+            front.contains("launcher") || front.contains("settings") -> false
+            else -> true
+        }
+
+        return if (verified) Outcome("${found.first} opened.")
+        else Outcome("${found.first} launch command gaya but screen par nahi aaya.", false)
+    }
+
+    /** WhatsApp — step by step, har step verify. */
+    private suspend fun whatsappFlowSend(contact: String, message: String): Outcome {
+        val target = stripWords(
+            contact, "ko", "par", "pe", "whatsapp", "message", "bhejo", "karo", "message bhejo", "please"
+        ).ifBlank { contact }
+
+        if (message.isBlank()) return Outcome("What message should I send?", false)
+
+        val flow = WhatsAppFlow(context)
+        val result = flow.send(target, message, flags.autoSendWhatsApp)
+        memory.log("whatsapp flow [$target] step=${result.step} ok=${result.ok}")
+        return Outcome(result.message, result.ok)
     }
 
     private suspend fun searchInApp(rawApp: String, query: String): Outcome {

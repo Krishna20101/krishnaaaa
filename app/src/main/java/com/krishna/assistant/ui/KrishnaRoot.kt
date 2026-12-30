@@ -63,6 +63,7 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
     val alwaysListening by vm.alwaysListening.collectAsState()
     val audit by vm.audit.collectAsState()
     val autoSend by vm.autoSend.collectAsState()
+    val bubbleOn by vm.bubbleOn.collectAsState()
     val adaptionModel by vm.adaptionModel.collectAsState()
 
     var tab by remember { mutableIntStateOf(0) }
@@ -242,6 +243,7 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
                     adaptionModel = adaptionModel,
                     alwaysListening = alwaysListening,
                     autoSend = autoSend,
+                    bubbleOn = bubbleOn,
                     onEngineChange = { vm.setEngine(it) },
                     onRateChange = { vm.setRate(it) },
                     onSaveKey = { name, value -> vm.saveKey(name, value) },
@@ -251,6 +253,21 @@ fun KrishnaRoot(vm: KrishnaViewModel = viewModel()) {
                         else vm.toggleAlwaysListening()
                     },
                     onToggleAutoSend = { vm.toggleAutoSend() },
+                    onToggleBubble = {
+                        if (com.krishna.assistant.service.KrishnaBubbleService.canDraw(context)) {
+                            vm.toggleBubble()
+                        } else {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        android.net.Uri.parse("package:" + context.packageName)
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                            Toast.makeText(context, "Allow 'Display over other apps', then toggle again", Toast.LENGTH_LONG).show()
+                        }
+                    },
                     onExportBackup = {
                         val json = BackupManager.export(context)
                         val send = Intent(Intent.ACTION_SEND).apply {

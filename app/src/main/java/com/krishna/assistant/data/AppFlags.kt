@@ -16,8 +16,13 @@ class AppFlags(context: Context) {
         get() = prefs.getBoolean(KEY_UPDATE_CHECK, true)
         set(value) = prefs.edit().putBoolean(KEY_UPDATE_CHECK, value).apply()
 
+    var bubble: Boolean
+        get() = prefs.getBoolean(KEY_BUBBLE, false)
+        set(value) = prefs.edit().putBoolean(KEY_BUBBLE, value).apply()
+
     private companion object {
         const val KEY_AUTO_SEND = "auto_send_whatsapp"
+        const val KEY_BUBBLE = "floating_bubble"
         const val KEY_UPDATE_CHECK = "update_check"
     }
 }

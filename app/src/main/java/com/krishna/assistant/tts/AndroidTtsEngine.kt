@@ -21,19 +21,34 @@ class AndroidTtsEngine(private val context: Context) : TtsEngine {
     private suspend fun ensureReady(): Boolean {
         initState?.let { return it }
 
-        return suspendCancellableCoroutine { cont ->
+        val ok = suspendCancellableCoroutine { cont ->
             val engine = TextToSpeech(context) { status ->
-                val ok = status == TextToSpeech.SUCCESS
-                initState = ok
-                if (ok) {
-                    val res = tts?.setLanguage(Locale("hi", "IN"))
-                    hinduVoiceMissing = res == TextToSpeech.LANG_MISSING_DATA ||
-                        res == TextToSpeech.LANG_NOT_SUPPORTED
-                    if (hinduVoiceMissing) tts?.setLanguage(Locale.US)
-                }
-                if (cont.isActive) cont.resume(ok)
+                val success = status == TextToSpeech.SUCCESS
+                initState = success
+                if (cont.isActive) cont.resume(success)
             }
             tts = engine
+        }
+
+        if (ok) configureVoice()
+        return ok
+    }
+
+    /** Best voice: hi-IN → en-IN → en-US, network-free preferred. */
+    private fun configureVoice() {
+        val engine = tts ?: return
+        runCatching {
+            for (locale in listOf(Locale("hi", "IN"), Locale("en", "IN"), Locale.US)) {
+                val res = engine.setLanguage(locale)
+                if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                    hinduVoiceMissing = locale != Locale("hi", "IN")
+                    break
+                }
+            }
+            engine.voices
+                ?.firstOrNull { it.locale.language == "hi" && !it.isNetworkConnectionRequired }
+                ?.let { engine.voice = it }
+            engine.setPitch(1.0f)
         }
     }
 

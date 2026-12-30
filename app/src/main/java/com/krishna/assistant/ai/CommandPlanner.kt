@@ -11,12 +11,12 @@ import org.json.JSONObject
  */
 class CommandPlanner(private val router: AiRouter) {
 
-    suspend fun plan(command: String): List<PlannedAction>? {
+    suspend fun plan(command: String, history: List<ChatMessage> = emptyList()): List<PlannedAction>? {
         if (command.isBlank()) return null
 
         val result = router.complete(
             system = ActionSpec.PLANNER_SYSTEM,
-            history = emptyList(),
+            history = history.takeLast(10),
             userText = command
         )
         if (!result.ok) return null

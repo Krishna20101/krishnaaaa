@@ -143,6 +143,13 @@ class KrishnaAccessibilityService : AccessibilityService() {
         return scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
     }
 
+    /** Kis app me hain abhi — verification ke liye. */
+    fun currentPackage(): String? = try {
+        rootInActiveWindow?.packageName?.toString()
+    } catch (t: Throwable) {
+        null
+    }
+
     fun currentScreenText(limit: Int = 12): List<String> {
         val root = rootOrNull() ?: return emptyList()
         val out = ArrayList<String>()
