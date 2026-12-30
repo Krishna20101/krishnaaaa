@@ -596,7 +596,7 @@ class ActionEngine(
             }
             memory.log("search $app: $query")
             return Outcome(
-                if (ok) "$app me "$query" search kar diya."
+                if (ok) "$app me '$query' search kar diya."
                 else "$app me search nahi kar paya.",
                 ok
             )
@@ -614,7 +614,7 @@ class ActionEngine(
 
         delay(700)
         val typed = service.typeIntoFocusedField(query) || service.clickAndType(query)
-        return Outcome(if (typed) "$app me "$query" likh diya." else "Search me type nahi kar paya.", typed)
+        return Outcome(if (typed) "$app me '$query' likh diya." else "Search me type nahi kar paya.", typed)
     }
 
     private fun setVolume(step: PlannedAction): Outcome {
