@@ -23,8 +23,8 @@ enum class EngineId(
     EDGE_MALE("Male · Madhur", "Neural · online · free", true),
     EDGE_FEMALE("Female · Swara", "Neural · online · free", true),
     ANDROID("Phone TTS", "Offline · instant fallback", false),
-    PIPER_MALE("Piper male (offline)", "On-device model · Phase 2 me download", false, ready = false),
-    PIPER_FEMALE("Piper female (offline)", "On-device model · Phase 2 me download", false, ready = false);
+    PIPER_MALE("Piper · Male (offline)", "On-device neural · one-time 25 MB", false),
+    PIPER_FEMALE("Piper · Female (offline)", "On-device neural · one-time 25 MB", false);
 
     companion object {
         fun from(raw: String?): EngineId = entries.firstOrNull { it.name == raw } ?: EDGE_MALE

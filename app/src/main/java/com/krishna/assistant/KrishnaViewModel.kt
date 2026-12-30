@@ -22,6 +22,7 @@ import com.krishna.assistant.util.Translit
 import com.krishna.assistant.update.UpdateChecker
 import com.krishna.assistant.security.KeyVault
 import com.krishna.assistant.tts.SpeakCallbacks
+import com.krishna.assistant.tts.PiperTtsEngine
 import com.krishna.assistant.tts.TtsManager
 import com.krishna.assistant.voice.SpeechRecognizerManager
 import kotlinx.coroutines.Job
@@ -105,6 +106,11 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
             prefs.engine.collect {
                 _engine.value = it
                 tts.engineId = it
+                when (it) {
+                    EngineId.PIPER_MALE -> preparePiper(PiperTtsEngine.Voice.MALE)
+                    EngineId.PIPER_FEMALE -> preparePiper(PiperTtsEngine.Voice.FEMALE)
+                    else -> Unit
+                }
             }
         }
         viewModelScope.launch {
@@ -153,6 +159,35 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setRate(percent: Int) {
         viewModelScope.launch { prefs.setRate(percent) }
+    }
+
+    /** Piper voice model — ek baar download, phir hamesha offline. */
+    private fun preparePiper(voice: PiperTtsEngine.Voice) {
+        if (tts.piperReady(voice)) {
+            _status.value = "Offline voice ready (${tts.piperSizeMb(voice)} MB on device)"
+            return
+        }
+        viewModelScope.launch {
+            _status.value = "Preparing offline voice…"
+            val ok = try {
+                tts.preparePiper(voice) { _, msg -> _status.value = msg }
+            } catch (t: Throwable) {
+                false
+            }
+            _status.value = if (ok) {
+                "Offline voice ready (${tts.piperSizeMb(voice)} MB)"
+            } else {
+                "Offline voice download failed — phone voice will be used"
+            }
+        }
+    }
+
+    fun retryPiperDownload() {
+        when (_engine.value) {
+            EngineId.PIPER_MALE -> preparePiper(PiperTtsEngine.Voice.MALE)
+            EngineId.PIPER_FEMALE -> preparePiper(PiperTtsEngine.Voice.FEMALE)
+            else -> _status.value = "Select a Piper voice in Settings first"
+        }
     }
 
     /** Bubble ka rang: listening / thinking / speaking / idle */
