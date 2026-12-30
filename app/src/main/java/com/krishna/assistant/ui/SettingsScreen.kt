@@ -22,7 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.krishna.assistant.ai.AdaptionProvider
 import com.krishna.assistant.data.EngineId
 import com.krishna.assistant.security.KeyVault
 import com.krishna.assistant.ui.theme.Bg
@@ -53,7 +55,8 @@ import com.krishna.assistant.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
 private val keyLabels = mapOf(
-    KeyVault.GEMINI to "Gemini (recommended · free)",
+    KeyVault.ADAPTION to "Adaption Labs (1250 free credits ⭐)",
+    KeyVault.GEMINI to "Gemini (free)",
     KeyVault.MERCURY to "Mercury (Inception)",
     KeyVault.GROQ to "Groq (fastest)",
     KeyVault.OPENAI to "OpenAI"
@@ -65,11 +68,13 @@ fun SettingsScreen(
     ratePercent: Int,
     status: String,
     keys: Map<String, String>,
+    adaptionModel: String,
     alwaysListening: Boolean,
     autoSend: Boolean,
     onEngineChange: (EngineId) -> Unit,
     onRateChange: (Int) -> Unit,
     onSaveKey: (String, String) -> Unit,
+    onAdaptionModelChange: (String) -> Unit,
     onToggleAlwaysListening: () -> Unit,
     onToggleAutoSend: () -> Unit,
     onExportBackup: () -> Unit,
@@ -162,7 +167,54 @@ fun SettingsScreen(
             }
 
             Text(
-                text = "Priority: Mercury → Gemini → Groq → OpenAI",
+                text = "Priority: Adaption → Mercury → Gemini → Groq → OpenAI",
+                color = TextSecondary,
+                fontSize = 10.sp
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "ADAPTION MODEL",
+                color = Cyan,
+                fontSize = 11.sp,
+                letterSpacing = 2.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(8.dp))
+
+            AdaptionProvider.MODELS.forEach { model ->
+                val selected = model == adaptionModel
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) Cyan.copy(alpha = 0.10f) else Color.Transparent)
+                        .clickable { onAdaptionModelChange(model) }
+                        .padding(vertical = 8.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = selected,
+                        onClick = { onAdaptionModelChange(model) },
+                        colors = RadioButtonDefaults.colors(
+                            selectedColor = Cyan,
+                            unselectedColor = TextSecondary
+                        )
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Column {
+                        Text(text = model, color = TextPrimary, fontSize = 12.sp)
+                        Text(
+                            text = AdaptionProvider.describe(model),
+                            color = TextSecondary,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Free plan: 25 requests/minute. Credits bahut sasta: glm-5.3-flash par ~0.15 credit / 1M input tokens.",
                 color = TextSecondary,
                 fontSize = 10.sp
             )

@@ -8,11 +8,15 @@ import kotlinx.coroutines.withContext
  * Multi-provider router: jo key available hai wahi try hoti hai,
  * fail ho to agla. User ko sirf ek line dikhti hai — kaam ho jata hai.
  *
- * Priority: Mercury → Gemini → Groq → OpenAI
+ * Priority: Adaption → Mercury → Gemini → Groq → OpenAI
  */
-class AiRouter(vault: KeyVault) {
+class AiRouter(
+    vault: KeyVault,
+    adaptionModel: () -> String = { AdaptionProvider.DEFAULT_MODEL }
+) {
 
     private val providers: List<AiProvider> = listOf(
+        AdaptionProvider(vault = vault, modelProvider = adaptionModel),
         OpenAiCompatProvider(
             id = "mercury",
             label = "Mercury",

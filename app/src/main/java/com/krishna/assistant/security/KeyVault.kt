@@ -95,12 +95,13 @@ class KeyVault(context: Context) {
     }
 
     companion object {
+        const val ADAPTION = "key_adaption"
         const val GEMINI = "key_gemini"
         const val MERCURY = "key_mercury"
         const val GROQ = "key_groq"
         const val OPENAI = "key_openai"
 
-        val ALL = listOf(GEMINI, MERCURY, GROQ, OPENAI)
+        val ALL = listOf(ADAPTION, GEMINI, MERCURY, GROQ, OPENAI)
 
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "krishna_master_key_v1"

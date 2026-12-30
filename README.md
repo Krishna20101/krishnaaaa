@@ -48,6 +48,17 @@
 | "Notification kya aaya" | WhatsApp/SMS/Telegram summary |
 | "Battery kitna hai / time kya hai" | Local answers |
 
+### 🧠 AI brain — Adaption Labs (naya default)
+| Provider | Free tier | Notes |
+|---|---|---|
+| **Adaption Labs** ⭐ | **1250 credits** | OpenAI-compatible, `glm-5.3-flash` default, 25 req/min |
+| Mercury | — | Fallback |
+| Gemini / Groq / OpenAI | varies | Fallback |
+
+- Base URL: `https://api.prod.adaptionlabs.ai/api/v1`
+- Models (Settings me radio se choose karo): `glm-5.3-flash` (default, sasta + vision), `gemma-4-31b-it` (sabse sasta), `deepseek-v4.1-flash-1017`, `qwen3.5-397b`, `glm-5.2`
+- Key kabhi APK me nahi — Settings me paste karo, Android Keystore se encrypt hoti hai
+
 ### ⏰ Reminders & notes
 | Command | Kaam |
 |---|---|

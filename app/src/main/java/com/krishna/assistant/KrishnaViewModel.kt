@@ -36,7 +36,8 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = SettingsStore(app)
     private val vault = KeyVault(app)
     private val tts = TtsManager(app)
-    private val router = AiRouter(vault)
+    private var adaptionModelValue: String = com.krishna.assistant.ai.AdaptionProvider.DEFAULT_MODEL
+    private val router = AiRouter(vault) { adaptionModelValue }
     private val stt = SpeechRecognizerManager(app)
     private val memory = MemoryStore(app)
     private val notes = NotesStore(app)
@@ -84,6 +85,9 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
     private val _autoSend = MutableStateFlow(false)
     val autoSend = _autoSend.asStateFlow()
 
+    private val _adaptionModel = MutableStateFlow(com.krishna.assistant.ai.AdaptionProvider.DEFAULT_MODEL)
+    val adaptionModel = _adaptionModel.asStateFlow()
+
     private var awaitCommand = false
     private var rateValue = 0
     private var restartJob: Job? = null
@@ -99,6 +103,12 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
             prefs.ratePercent.collect {
                 _rate.value = it
                 rateValue = it
+            }
+        }
+        viewModelScope.launch {
+            prefs.adaptionModel.collect {
+                adaptionModelValue = it
+                _adaptionModel.value = it
             }
         }
         refreshKeys()
@@ -130,6 +140,13 @@ class KrishnaViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setRate(percent: Int) {
         viewModelScope.launch { prefs.setRate(percent) }
+    }
+
+    fun setAdaptionModel(model: String) {
+        adaptionModelValue = model
+        _adaptionModel.value = model
+        viewModelScope.launch { prefs.setAdaptionModel(model) }
+        _status.value = "AI model: $model"
     }
 
     fun toggleAutoSend() {

@@ -36,6 +36,7 @@ class SettingsStore(private val context: Context) {
     private object Keys {
         val ENGINE = stringPreferencesKey("engine")
         val RATE = floatPreferencesKey("rate_percent")
+        val ADAPTION_MODEL = stringPreferencesKey("adaption_model")
     }
 
     val engine: Flow<EngineId> = context.dataStore.data.map { EngineId.from(it[Keys.ENGINE]) }
@@ -44,6 +45,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setEngine(id: EngineId) {
         context.dataStore.edit { it[Keys.ENGINE] = id.name }
+    }
+
+    val adaptionModel: Flow<String> = context.dataStore.data.map {
+        it[Keys.ADAPTION_MODEL] ?: "glm-5.3-flash"
+    }
+
+    suspend fun setAdaptionModel(model: String) {
+        context.dataStore.edit { it[Keys.ADAPTION_MODEL] = model }
     }
 
     suspend fun setRate(percent: Int) {
