@@ -30,7 +30,22 @@ jobs:
         env:
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: "0.${{ github.run_number }}"
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          set +e
+          gradle assembleDebug --no-daemon --stacktrace > build.log 2>&1
+          STATUS=$?
+          if [ $STATUS -ne 0 ]; then
+            echo "===== BUILD FAILED — first errors ====="
+            grep -E "^(e|w): |error:|FAILURE:|Caused by" build.log | head -40
+            grep -E "^(e): |error:" build.log | head -15 | while IFS= read -r line; do
+              CLEAN=$(printf '%s' "$line" | tr -d '\r' | tr '\n' ' ')
+              echo "::error::$CLEAN"
+            done
+            echo "===== tail ====="
+            tail -30 build.log
+            exit 1
+          fi
+          echo "BUILD OK"
 
       - name: Prepare artifacts
         run: |
