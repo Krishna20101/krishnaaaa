@@ -46,12 +46,9 @@ class _RewardsScreenState extends State<RewardsScreen> {
 
   Future<void> _shareInvite() async {
     try {
-      await SharePlus.instance.share(
-        ShareParams(
-          text:
-              '${AppConfig.appName} try karo — fast browsing, reels aur rewards!\n'
-              'Mera invite link: $_inviteLink',
-        ),
+      await Share.share(
+        '${AppConfig.appName} try karo — fast browsing, reels aur rewards!\n'
+        'Mera invite link: $_inviteLink',
       );
     } catch (_) {
       // User ne share cancel kiya to ignore karo.

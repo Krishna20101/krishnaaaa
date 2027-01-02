@@ -67,11 +67,9 @@ class DownloadsScreen extends StatelessWidget {
     final path = item.savedPath;
     if (path == null) return;
     try {
-      await SharePlus.instance.share(
-        ShareParams(
-          files: <XFile>[XFile(path)],
-          text: item.fileName,
-        ),
+      await Share.shareXFiles(
+        <XFile>[XFile(path)],
+        text: item.fileName,
       );
     } catch (_) {
       // User ne share cancel kiya to kuch nahi karna.

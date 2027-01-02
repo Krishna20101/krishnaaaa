@@ -91,13 +91,10 @@ class SettingsScreen extends StatelessWidget {
 
   Future<void> _shareApp() async {
     try {
-      await SharePlus.instance.share(
-        ShareParams(
-          text:
-              '${AppConfig.appName} try karo!\n'
-              'https://play.google.com/store/apps/details?id='
-              '${AppConfig.applicationId}',
-        ),
+      await Share.share(
+        '${AppConfig.appName} try karo!\n'
+        'https://play.google.com/store/apps/details?id='
+        '${AppConfig.applicationId}',
       );
     } catch (_) {
       // Share cancel ho gaya to ignore karo.

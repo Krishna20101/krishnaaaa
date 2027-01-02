@@ -340,7 +340,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
     return NavigationActionPolicy.ALLOW;
   }
 
-  Future<void> _handleDownload(DownloadStartRequest request) async {
+  Future<void> _handleDownload(
+    InAppWebViewController controller,
+    DownloadStartRequest request,
+  ) async {
     final url = request.url.toString();
     if (url.isEmpty) return;
 
@@ -435,7 +438,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final controller = _controllers[tab.id];
     if (controller != null) {
       await controller.loadUrl(
-        URLRequest(url: WebUri(normalized)),
+        urlRequest: URLRequest(url: WebUri(normalized)),
       );
     }
   }
@@ -458,9 +461,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _shareCurrent(BrowserTab tab) async {
     try {
-      await SharePlus.instance.share(
-        ShareParams(text: '${tab.title}\n${tab.url}'),
-      );
+      await Share.share('${tab.title}\n${tab.url}');
     } catch (_) {
       // Share sheet band ho gaya to kuch karna zaroori nahi.
     }

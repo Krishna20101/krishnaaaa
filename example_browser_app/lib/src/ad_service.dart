@@ -1,5 +1,3 @@
-import 'dart:ui' show Orientation;
-
 import 'package:flutter/foundation.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -173,9 +171,8 @@ class AdService {
 
     AppOpenAd.load(
       adUnitId: AppConfig.appOpenAdUnitId,
-      orientation: Orientation.portrait,
       request: const AdRequest(),
-      appOpenAdLoadCallback: AppOpenAdLoadCallback(
+      adLoadCallback: AppOpenAdLoadCallback(
         onAdLoaded: (AppOpenAd ad) {
           _appOpenAd = ad;
           _appOpenLoading = false;
