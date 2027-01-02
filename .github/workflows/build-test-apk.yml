@@ -54,6 +54,9 @@ jobs:
             cat /tmp/analyze.log
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          grep -E 'error •|warning •' /tmp/analyze.log | head -40 | while IFS= read -r line; do
+            echo "::error title=Analyze::$line"
+          done
           cat /tmp/analyze.log
 
       - name: Build debug APK
@@ -68,6 +71,9 @@ jobs:
             tail -n 250 /tmp/build.log
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          grep -nEi 'FAILURE|Execution failed|What went wrong|error:|e: |Could not|Unresolved|Compilation|type mismatch' /tmp/build.log | head -60 | while IFS= read -r line; do
+            echo "::error title=Build::$line"
+          done
           cat /tmp/build.log
           exit $status
 
