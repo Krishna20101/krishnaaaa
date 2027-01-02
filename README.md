@@ -9,13 +9,45 @@ to nahi hai (upar naya naam/logo, andar purana backend). Ye wahi tool hai jo
 Koi install nahi chahiye — sirf Python 3 chahiye:
 
 ```bash
-cd clone_detector
 python3 server.py
 ```
 
 Phir browser mein **http://localhost:8000** kholo, site ka URL daalo, **Analyze** dabao.
 
 Port badalne ke liye: `PORT=9000 python3 server.py`
+
+## Termux (Android phone) par chalana
+
+Termux app kholo aur ye commands ek-ek karke chalao (pehli baar `pkg` wala
+step 2-3 minute lega, `y` mange to dabana):
+
+```bash
+# 1) Ek baar: Python + Git install karo
+pkg update -y && pkg install -y python git
+
+# 2) Repo lao (repo public hai — login nahi mangega)
+git clone https://github.com/Krishna20101/krishnaaaa.git
+cd krishnaaaa
+
+# 3) Server chalao
+python3 server.py
+```
+
+Phir phone ke browser mein **http://localhost:8000** kholo, site ka URL daalo,
+**Analyze** dabao — report aa jayegi.
+
+Dhyaan rahe:
+
+- Server chalte hue **Termux ko band mat karo** — browser dusri app mein
+  khulega, Termux peeche background mein chalta rahega. Wapas Termux par aakar
+  server band hota hai.
+- Server band karna hai to Termux mein **Volume Down dabaye rakhte hue `C`**
+  dabao (yehi `Ctrl+C` hai Termux mein), ya Termux app band kar do.
+- Analyze ke liye **internet on rakho** (WiFi/data) — tool dusri site ko
+  fetch karta hai.
+- Same WiFi par dusre phone/laptop se chalana hai to Termux mein `ip addr`
+  chala kar phone ka IP dekho aur browser mein `http://192.168.x.x:8000`
+  kholo (server sab interfaces par sunta hai).
 
 ## Ye kya-kya check karta hai
 
