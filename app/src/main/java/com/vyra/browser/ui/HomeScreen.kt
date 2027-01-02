@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vyra.browser.ads.BannerAd
 import com.vyra.browser.browser.BrowserViewModel
 import com.vyra.browser.ui.theme.Bg
 import com.vyra.browser.ui.theme.Card
@@ -196,6 +197,11 @@ fun HomeScreen(vm: BrowserViewModel, onOpen: (String) -> Unit, onOpenDownloads: 
                     }
                 }
             }
+        }
+
+        item {
+            Spacer(Modifier.height(8.dp))
+            BannerAd()
         }
 
         item { Spacer(Modifier.height(20.dp)) }
