@@ -46,11 +46,30 @@ jobs:
       - name: Analyze (non-blocking)
         continue-on-error: true
         working-directory: example_browser_app
-        run: flutter analyze
+        run: |
+          flutter analyze > /tmp/analyze.log 2>&1 || true
+          {
+            echo '## Flutter analyze'
+            echo '```text'
+            cat /tmp/analyze.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/analyze.log
 
       - name: Build debug APK
         working-directory: example_browser_app
-        run: flutter build apk --debug
+        run: |
+          set +e
+          flutter build apk --debug > /tmp/build.log 2>&1
+          status=$?
+          {
+            echo '## Build log (tail)'
+            echo '```text'
+            tail -n 250 /tmp/build.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/build.log
+          exit $status
 
       - name: Show APK size
         run: ls -lh example_browser_app/build/app/outputs/flutter-apk/app-debug.apk
