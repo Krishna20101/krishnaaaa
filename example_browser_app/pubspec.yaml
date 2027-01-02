@@ -16,7 +16,9 @@ dependencies:
   connectivity_plus: ^6.0.5
   cupertino_icons: ^1.0.8
   dio: ^5.7.0
-  flutter_inappwebview: ^6.0.0
+  # Beta 6.2.0-beta.3 includes the Android Gradle Plugin 9 upgrade fix
+  # (stable 6.1.5's android implementation is rejected by AGP 9.1).
+  flutter_inappwebview: ^6.2.0-beta.3
   google_mobile_ads: ^5.0.0
   in_app_purchase: ^3.2.0
   in_app_review: ^2.0.9
