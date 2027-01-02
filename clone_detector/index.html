@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clone Detector — Site kiska clone hai?</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 28px; margin: 8px 0 4px; }
+  .sub { color: #94a3b8; margin: 0 0 20px; }
+  form { display: flex; gap: 8px; }
+  input[type="url"] { flex: 1; padding: 14px; font-size: 16px; border-radius: 10px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; }
+  button { padding: 14px 22px; font-size: 16px; font-weight: 700; border: 0; border-radius: 10px; background: #f97316; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: wait; }
+  .verdict { margin-top: 24px; padding: 18px; border-radius: 12px; background: #1e293b; border-left: 6px solid #64748b; font-size: 18px; font-weight: 700; }
+  .verdict.strong { border-left-color: #ef4444; }
+  .verdict.medium { border-left-color: #f59e0b; }
+  .card { margin-top: 16px; padding: 16px; border-radius: 12px; background: #1e293b; }
+  .card h2 { margin: 0 0 10px; font-size: 17px; }
+  .signal { padding: 8px 0; border-bottom: 1px solid #334155; }
+  .signal:last-child { border-bottom: 0; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-right: 8px; vertical-align: middle; }
+  .badge.strong { background: #ef4444; color: #fff; }
+  .badge.medium { background: #f59e0b; color: #111827; }
+  .badge.info { background: #475569; color: #e2e8f0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #334155; word-break: break-all; }
+  .mono { font-family: ui-monospace, monospace; font-size: 13px; }
+  .dim { color: #94a3b8; }
+  .error { margin-top: 24px; padding: 16px; border-radius: 12px; background: #7f1d1d; color: #fecaca; }
+  .candidate { font-size: 20px; color: #fb923c; word-break: break-all; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: #38bdf8; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔍 Clone Detector</h1>
+  <p class="sub">Koi site ka URL daalo — ye check karega ki site asal mein kisi aur site ka clone (naya naam, purana backend) to nahi hai.</p>
+
+  <form id="form">
+    <input type="url" id="url" placeholder="https://example-site.com" required>
+    <button type="submit" id="btn">Analyze</button>
+  </form>
+
+  <div id="error" class="error hidden"></div>
+  <div id="result" class="hidden">
+    <div id="verdict" class="verdict"></div>
+
+    <div class="card">
+      <h2>Asal backend candidate</h2>
+      <div id="candidate" class="candidate">—</div>
+      <div id="meta" class="dim" style="margin-top:6px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Signals / Saboot</h2>
+      <div id="signals"></div>
+    </div>
+
+    <div class="card">
+      <h2>Bahari domains (site kahan se data leta hai)</h2>
+      <div id="domains"></div>
+    </div>
+
+    <div class="card">
+      <h2>IDs aur Fingerprints</h2>
+      <div id="ids" class="mono"></div>
+    </div>
+
+    <div class="card hidden" id="crtCard">
+      <h2>Related subdomains (crt.sh)</h2>
+      <details><summary id="crtSummary">Dekho</summary><div id="crt" class="mono" style="margin-top:8px"></div></details>
+    </div>
+  </div>
+</div>
+
+<script>
+const form = document.getElementById('form');
+const btn = document.getElementById('btn');
+const urlInput = document.getElementById('url');
+const errorBox = document.getElementById('error');
+const resultBox = document.getElementById('result');
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  errorBox.classList.add('hidden');
+  resultBox.classList.add('hidden');
+  btn.disabled = true;
+  btn.textContent = 'Check ho raha hai...';
+  try {
+    const resp = await fetch('/analyze', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({url: urlInput.value.trim()})
+    });
+    const data = await resp.json();
+    if (!resp.ok || data.error) {
+      throw new Error(data.error || 'Kuch gadbad ho gayi');
+    }
+    render(data);
+  } catch (err) {
+    errorBox.textContent = 'Error: ' + err.message;
+    errorBox.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Analyze';
+  }
+});
+
+function render(d) {
+  const verdict = document.getElementById('verdict');
+  verdict.textContent = d.verdict;
+  verdict.className = 'verdict';
+  if (d.candidate_original && d.signals.some(s => s.level === 'strong')) verdict.classList.add('strong');
+  else if (d.candidate_original) verdict.classList.add('medium');
+
+  document.getElementById('candidate').textContent = d.candidate_original || 'Koi pakka candidate nahi mila';
+  document.getElementById('meta').textContent =
+    'Host: ' + (d.target_host || '-') + ' | IP: ' + (d.target_ip || '-') +
+    ' | Title: ' + (d.title || '-') + ' | Scanned JS/CSS files: ' + (d.scanned_assets || 0);
+
+  const signals = document.getElementById('signals');
+  signals.innerHTML = '';
+  (d.signals || []).forEach(s => {
+    const div = document.createElement('div');
+    div.className = 'signal';
+    const badge = document.createElement('span');
+    badge.className = 'badge ' + s.level;
+    badge.textContent = s.level === 'strong' ? 'PAKKA' : (s.level === 'medium' ? 'SIGNAL' : 'INFO');
+    div.appendChild(badge);
+    div.appendChild(document.createTextNode(s.text));
+    signals.appendChild(div);
+  });
+
+  const domains = document.getElementById('domains');
+  if (!d.external_domains || !d.external_domains.length) {
+    domains.innerHTML = '<span class="dim">Koi bahari domain nahi mila.</span>';
+  } else {
+    let html = '<table><tr><th>Domain</th><th>References</th><th>Sources</th><th>Notes</th></tr>';
+    d.external_domains.forEach(x => {
+      html += '<tr><td class="mono">' + esc(x.domain) + '</td><td>' + x.references + '</td><td>' +
+        esc(x.sources.join(', ')) + '</td><td>' +
+        (x.same_ip ? '<span class="badge strong">SAME IP</span>' : '') +
+        (x.is_cdn_or_service ? '<span class="badge info">CDN/SERVICE</span>' : '') +
+        '</td></tr>';
+    });
+    html += '</table>';
+    domains.innerHTML = html;
+  }
+
+  const ids = d.ids || {};
+  let idLines = [];
+  if (ids.adsense && ids.adsense.length) idLines.push('AdSense: ' + ids.adsense.join(', '));
+  if (ids.analytics_ga && ids.analytics_ga.length) idLines.push('Analytics (GA4): ' + ids.analytics_ga.join(', '));
+  if (ids.analytics_ua && ids.analytics_ua.length) idLines.push('Analytics (UA): ' + ids.analytics_ua.join(', '));
+  if (ids.gtm && ids.gtm.length) idLines.push('GTM: ' + ids.gtm.join(', '));
+  if (ids.fb_pixel && ids.fb_pixel.length) idLines.push('FB Pixel: ' + ids.fb_pixel.join(', '));
+  if (d.favicon) idLines.push('Favicon MD5: ' + d.favicon.md5 + ' (' + esc(d.favicon.url) + ')');
+  if (d.generator) idLines.push('Generator: ' + d.generator);
+  document.getElementById('ids').innerHTML = idLines.length
+    ? idLines.map(esc).join('<br>')
+    : '<span class="dim">Koi ID nahi mila.</span>';
+
+  const crtCard = document.getElementById('crtCard');
+  if (d.related_subdomains && d.related_subdomains.length) {
+    crtCard.classList.remove('hidden');
+    document.getElementById('crtSummary').textContent = d.related_subdomains.length + ' subdomains dekho';
+    document.getElementById('crt').innerHTML = d.related_subdomains.map(esc).join('<br>');
+  } else {
+    crtCard.classList.add('hidden');
+  }
+
+  resultBox.classList.remove('hidden');
+}
+</script>
+</body>
+</html>
