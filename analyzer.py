@@ -16,12 +16,14 @@ Ye sirf Python standard library use karta hai — koi pip install nahi.
 """
 
 import hashlib
+import http.cookiejar
 import json
 import re
 import socket
+import threading
 from collections import Counter, defaultdict
 from urllib.parse import urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -55,7 +57,31 @@ CDN_AND_SERVICES = (
     "hotjar.com",
     "clarity.ms",
     "bat.bing.com",
+    "w3.org",  # XML/SVG namespace (xmlns) — asal site kabhi nahi hota
+    "schema.org",  # JSON-LD @context — asal site kabhi nahi hota
 )
+
+# Ye public platforms hain jahan har user ki site alag subdomain par hoti hai.
+# In par registrable domain poora host hota hai (app.region.run.app),
+# aur crt.sh ka result inke liye bekaar shor hota hai.
+PUBLIC_SUFFIXES = {
+    "run.app", "appspot.com", "firebaseapp.com", "web.app",
+    "github.io", "vercel.app", "netlify.app", "herokuapp.com",
+    "pages.dev", "workers.dev", "glitch.me", "replit.dev", "repl.co",
+    "surge.sh", "now.sh",
+}
+
+# Har thread ka apna cookie jar — kuch sites cookie set karke aage badhti hain
+# ("Cookie check" wale pages), bina cookie ke asal content hi nahi milta.
+_thread_local = threading.local()
+
+
+def _get_opener():
+    if not hasattr(_thread_local, "opener"):
+        jar = http.cookiejar.CookieJar()
+        _thread_local.opener = build_opener(HTTPCookieProcessor(jar))
+    return _thread_local.opener
+
 
 URL_RE = re.compile(r"https?://[^\s\"'<>\)\]\}]+")
 ADSENSE_RE = re.compile(r"ca-pub-\d{10,}")
@@ -68,7 +94,7 @@ FB_RE = re.compile(r"""fbq\(\s*['"]init['"]\s*,\s*['"](\d{10,})['"]""")
 def fetch_bytes(url, max_bytes=1_500_000, timeout=8):
     """URL fetch karke (final_url, bytes) deta hai. Size cap ke saath."""
     req = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
-    with urlopen(req, timeout=timeout) as resp:
+    with _get_opener().open(req, timeout=timeout) as resp:
         data = resp.read(max_bytes + 1)
         return resp.geturl(), data[:max_bytes]
 
@@ -94,7 +120,20 @@ def registrable(host):
         return host  # IP literal
     if "." not in host:
         return host  # localhost wagera
+    last_two = ".".join(parts[-2:])
+    if last_two in PUBLIC_SUFFIXES:
+        # Shared platform: har app ka apna poora host hota hai
+        # (myapp.vercel.app, app.region.run.app, user.github.io).
+        return host
     return ".".join(parts[-2:])
+
+
+def is_shared_platform(host):
+    """run.app / vercel.app jaisi shared hosting par hai? (in par crt.sh bekaar)"""
+    if not host:
+        return False
+    parts = host.lower().split(".")
+    return len(parts) >= 2 and ".".join(parts[-2:]) in PUBLIC_SUFFIXES
 
 
 def is_cdn(host):
@@ -164,6 +203,25 @@ def analyze_html(html, base_url):
         "favicon": favicon,
         "assets": assets,
     }
+
+
+INTERSTITIAL_PHRASES = (
+    "cookie check",
+    "just a moment",
+    "checking your browser",
+    "enable javascript",
+    "javascript is required",
+    "please enable javascript",
+    "verify you are human",
+    "are you a robot",
+    "attention required",
+)
+
+
+def looks_like_interstitial(title, html):
+    """Page asal content hai ya bot/cookie-check wala darwaza?"""
+    text = (title + " " + (html or "")[:6000]).lower()
+    return any(phrase in text for phrase in INTERSTITIAL_PHRASES)
 
 
 def crt_subdomains(domain):
@@ -254,13 +312,44 @@ def analyze_url(raw_url, do_crt=True, asset_limit=12):
 
     subdomains = []
     is_ip_literal = target_reg.replace(".", "").isdigit()
-    if do_crt and target_reg and "." in target_reg and not is_ip_literal:
+    if (
+        do_crt
+        and target_reg
+        and "." in target_reg
+        and not is_ip_literal
+        and not is_shared_platform(target_host)
+    ):
         try:
             subdomains = crt_subdomains(target_reg)
         except Exception as e:
             errors.append(f"crt.sh se related domains nahi mile: {e}")
 
     signals = []
+    interstitial = looks_like_interstitial(page["title"], html)
+    if interstitial:
+        signals.append(
+            {
+                "level": "info",
+                "text": (
+                    "Ye page bot/cookie-check ke peeche lagta hai "
+                    f"(title: {page['title'] or '-'}). Static fetch ko asal content "
+                    "nahi mila, isliye neeche ka result pakka nahi hai. Site ko "
+                    "Chrome/browser mein kholkar asal content dekho — asal backend "
+                    "wahi hoga jo browser mein load hota hai."
+                ),
+            }
+        )
+    elif scanned == 0 and not page["assets"]:
+        signals.append(
+            {
+                "level": "info",
+                "text": (
+                    "Page par koi JS/CSS file nahi mili — ho sakta hai site poori "
+                    "JavaScript se render hoti ho. Static tool uska runtime "
+                    "backend nahi dekh sakta."
+                ),
+            }
+        )
     if candidate:
         if candidate["same_ip"]:
             signals.append(
@@ -366,12 +455,22 @@ def analyze_url(raw_url, do_crt=True, asset_limit=12):
             }
         )
 
-    if candidate and (candidate["same_ip"] or candidate["references"] >= 3):
+    js_backed = bool(candidate) and (
+        "js" in candidate["sources"] and candidate["references"] >= 2
+    )
+    if candidate and (
+        candidate["same_ip"] or candidate["references"] >= 3 or js_backed
+    ):
         verdict = f"Pakka clone signal mila — asal backend: {candidate['domain']}"
+    elif interstitial:
+        verdict = (
+            "Pakka nahi keh sakte — site bot/cookie-check ke peeche hai, "
+            "asal content fetch nahi hua"
+        )
     elif candidate:
         verdict = (
-            f"Strong chance clone hai — data {candidate['domain']} se "
-            "aa raha lagta hai"
+            f"Ek bahari domain mila hai ({candidate['domain']}) — asal "
+            "backend ho sakta hai, lekin pakka saboot nahi"
         )
     elif any(ids.values()):
         verdict = (
@@ -390,6 +489,7 @@ def analyze_url(raw_url, do_crt=True, asset_limit=12):
         "target_ip": target_ip,
         "verdict": verdict,
         "candidate_original": candidate["domain"] if candidate else None,
+        "interstitial": interstitial,
         "signals": signals,
         "ids": ids,
         "favicon": favicon_info,
