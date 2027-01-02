@@ -1,0 +1,64 @@
+name: Build test APK
+
+# Ye workflow app folder (example_browser_app/) se bahar, repo root par hai
+# taaki app code aur CI alag-alag rahen.
+# - main par push / main ke liye PR par automatic chalta hai
+# - Actions tab se manually "Run workflow" bhi kar sakte ho
+# - Banne wala debug APK run ke Artifacts me milega (install karke test karo)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Pub get
+        working-directory: example_browser_app
+        run: flutter pub get
+
+      - name: Analyze (non-blocking)
+        continue-on-error: true
+        working-directory: example_browser_app
+        run: flutter analyze
+
+      - name: Build debug APK
+        working-directory: example_browser_app
+        run: flutter build apk --debug
+
+      - name: Show APK size
+        run: ls -lh example_browser_app/build/app/outputs/flutter-apk/app-debug.apk
+
+      - name: Upload test APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: example-browser-test-apk
+          path: example_browser_app/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
