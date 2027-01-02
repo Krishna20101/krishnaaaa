@@ -19,7 +19,9 @@ dependencies:
   # Beta 6.2.0-beta.3 includes the Android Gradle Plugin 9 upgrade fix
   # (stable 6.1.5's android implementation is rejected by AGP 9.1).
   flutter_inappwebview: ^6.2.0-beta.3
-  google_mobile_ads: ^5.0.0
+  # 9.x is required for AGP 9 / Gradle 9 compatibility
+  # (5.x android build script uses APIs removed in AGP 9).
+  google_mobile_ads: ^9.3.0
   in_app_purchase: ^3.2.0
   in_app_review: ^2.0.9
   open_filex: ^4.3.2
