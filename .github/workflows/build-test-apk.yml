@@ -34,7 +34,6 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: '3.35.7'
           cache: true
 
       - name: Flutter version
@@ -72,9 +71,28 @@ jobs:
             tail -n 250 /tmp/build.log
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          grep -nEi 'FAILURE|Execution failed|What went wrong|error:|e: |Could not|Unresolved|Compilation|type mismatch' /tmp/build.log | head -60 | while IFS= read -r line; do
-            echo "::error title=Build::$line"
+          grep -nEi 'FAILURE|Execution failed|What went wrong|error:|e: |Could not|Unresolved|Compilation|type mismatch|not supported|Unsupported|minimum|lower than|higher than' /tmp/build.log | head -60 | while IFS= read -r line; do
+            # % aur newline ko escape karo taaki annotation line na toote
+            safe=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r//g')
+            echo "::error title=Build::$safe"
           done
+          # What went wrong ke baad wali lines bhi bhejo (root cause wahi hota hai)
+          in_block=0
+          shown=0
+          while IFS= read -r line; do
+            if printf '%s' "$line" | grep -q 'What went wrong:'; then
+              in_block=1
+              continue
+            fi
+            if [ "$in_block" = "1" ]; then
+              safe=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r//g')
+              echo "::error title=BuildDetail::$safe"
+              shown=$((shown + 1))
+              if [ "$shown" -ge 12 ]; then
+                break
+              fi
+            fi
+          done < /tmp/build.log
           cat /tmp/build.log
           exit $status
 
