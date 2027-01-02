@@ -51,6 +51,28 @@ class TestPureFunctions(unittest.TestCase):
         self.assertIn("ca-pub-1234567890123456", ids["adsense"])
         self.assertIn("G-ABC123XYZ9", ids["analytics_ga"])
 
+    def test_namespace_hosts_are_not_candidates(self):
+        self.assertTrue(analyzer.is_cdn("www.w3.org"))
+        self.assertTrue(analyzer.is_cdn("www.schema.org"))
+
+    def test_public_suffix_registrable(self):
+        self.assertEqual(
+            analyzer.registrable("ais-pre-abc123.asia-northeast1.run.app"),
+            "ais-pre-abc123.asia-northeast1.run.app",
+        )
+        self.assertEqual(analyzer.registrable("myapp.vercel.app"), "myapp.vercel.app")
+        self.assertEqual(analyzer.registrable("api.example.com"), "example.com")
+
+    def test_shared_platform(self):
+        self.assertTrue(analyzer.is_shared_platform("ais-pre-x.asia-northeast1.run.app"))
+        self.assertTrue(analyzer.is_shared_platform("user.github.io"))
+        self.assertFalse(analyzer.is_shared_platform("www.example.com"))
+
+    def test_interstitial_detection(self):
+        self.assertTrue(analyzer.looks_like_interstitial("Cookie check", "<html></html>"))
+        self.assertTrue(analyzer.looks_like_interstitial("", "<title>Just a moment...</title>"))
+        self.assertFalse(analyzer.looks_like_interstitial("Free Movies", "<html>hello</html>"))
+
     def test_scan_domains_fixture(self):
         from collections import Counter, defaultdict
 
@@ -126,6 +148,54 @@ class TestEndToEndLocalhost(unittest.TestCase):
         self.assertTrue(ext["127.0.0.1"]["same_ip"])  # dono 127.0.0.1 hi hain
         self.assertIn("ca-pub-1234567890123456", result["ids"]["adsense"])
         self.assertEqual(result["scanned_assets"], 1)
+
+    def test_cookie_check_redirect_followed(self):
+        orig_port = self._start(
+            {"/api/feed.json": (b'{}', "application/json")}
+        )
+        main_html = (
+            f'<html><head><title>Real Site</title></head><body>'
+            f'<img src="http://127.0.0.1:{orig_port}/x.jpg">'
+            f'<script src="/app.js"></script></body></html>'
+        ).encode()
+        app_js = f'fetch("http://127.0.0.1:{orig_port}/api/feed.json")'.encode()
+
+        class CookieHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                cookie = self.headers.get("Cookie", "")
+                if self.path == "/":
+                    if "session=1" in cookie:
+                        body, ct, code = main_html, "text/html", 200
+                        self.send_response(code)
+                    else:
+                        self.send_response(302)
+                        self.send_header("Set-Cookie", "session=1; Path=/")
+                        self.send_header("Location", "/")
+                        self.end_headers()
+                        return
+                elif self.path == "/app.js":
+                    body, ct, code = app_js, "application/javascript", 200
+                    self.send_response(code)
+                else:
+                    body, ct, code = b"not found", "text/plain", 404
+                    self.send_response(code)
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), CookieHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.servers.append(srv)
+
+        result = analyzer.analyze_url(f"http://localhost:{port}/", do_crt=False)
+        self.assertEqual(result["title"], "Real Site")
+        self.assertEqual(result["candidate_original"], "127.0.0.1")
+        self.assertFalse(result["interstitial"])
 
     def test_empty_url_rejected(self):
         with self.assertRaises(ValueError):
